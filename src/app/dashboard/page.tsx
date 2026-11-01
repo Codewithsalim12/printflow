@@ -20,7 +20,12 @@ import {
   Smartphone,
   ChevronRight,
   TrendingUp,
-  LayoutDashboard
+  LayoutDashboard,
+  Settings,
+  Save,
+  Sparkles,
+  CreditCard,
+  Sliders
 } from "lucide-react";
 
 interface PrintJob {
@@ -40,6 +45,7 @@ interface PrintJob {
 }
 
 export default function ShopkeeperDashboard() {
+  const [activeTab, setActiveTab] = useState<"queue" | "settings">("queue");
   const [jobs, setJobs] = useState<PrintJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -47,6 +53,20 @@ export default function ShopkeeperDashboard() {
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
   const [printers, setPrinters] = useState<{ id: string; name: string; isColor: boolean; status: string }[]>([]);
+
+  // Shop Settings State
+  const [shopName, setShopName] = useState("Sharma Cyber Cafe & Xerox Center");
+  const [shopUpiId, setShopUpiId] = useState("sharma.cyber@upi");
+  const [rates, setRates] = useState({
+    bwSingle: 2.0,
+    bwDuplex: 3.0,
+    colorSingle: 10.0,
+    colorDuplex: 18.0,
+    legalBw: 3.0,
+    minOrder: 2.0,
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsSuccess, setSettingsSuccess] = useState(false);
 
   const shopSlug = "sharma-cyber-cafe";
   const agentToken = "agent_sharma_cyber_live_token_99x";
@@ -57,11 +77,69 @@ export default function ShopkeeperDashboard() {
       const res = await fetch(`/api/shops/${shopSlug}`);
       if (res.ok) {
         const data = await res.json();
-        if (data.shop?.printers) {
-          setPrinters(data.shop.printers);
+        if (data.shop) {
+          if (data.shop.name) setShopName(data.shop.name);
+          if (data.shop.upiId) setShopUpiId(data.shop.upiId);
+          if (data.shop.printers) setPrinters(data.shop.printers);
+
+          if (data.shop.pricingRules && Array.isArray(data.shop.pricingRules)) {
+            const rules = data.shop.pricingRules;
+            const bwS = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && !r.isDuplex);
+            const bwD = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && r.isDuplex);
+            const colS = rules.find((r: any) => r.paperSize === "A4" && r.isColor && !r.isDuplex);
+            const colD = rules.find((r: any) => r.paperSize === "A4" && r.isColor && r.isDuplex);
+            const leg = rules.find((r: any) => r.paperSize === "Legal");
+
+            setRates({
+              bwSingle: bwS?.perPagePrice ?? 2.0,
+              bwDuplex: bwD?.perPagePrice ?? 3.0,
+              colorSingle: colS?.perPagePrice ?? 10.0,
+              colorDuplex: colD?.perPagePrice ?? 18.0,
+              legalBw: leg?.perPagePrice ?? 3.0,
+              minOrder: bwS?.minimumOrder ?? 2.0,
+            });
+          }
         }
       }
     } catch {}
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    setSettingsSuccess(false);
+    try {
+      const pricingRules = [
+        { paperSize: "A4", isColor: false, isDuplex: false, perPagePrice: Number(rates.bwSingle), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "A4", isColor: false, isDuplex: true, perPagePrice: Number(rates.bwDuplex), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "A4", isColor: true, isDuplex: false, perPagePrice: Number(rates.colorSingle), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "A4", isColor: true, isDuplex: true, perPagePrice: Number(rates.colorDuplex), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "Legal", isColor: false, isDuplex: false, perPagePrice: Number(rates.legalBw), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "Legal", isColor: false, isDuplex: true, perPagePrice: Number(rates.legalBw * 1.6), minimumOrder: Number(rates.minOrder) },
+      ];
+
+      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: shopName,
+          upiId: shopUpiId,
+          pricingRules,
+        }),
+      });
+
+      if (res.ok) {
+        setSettingsSuccess(true);
+        setTimeout(() => setSettingsSuccess(false), 3000);
+      } else {
+        alert("Failed to update settings");
+      }
+    } catch (err) {
+      console.error("Save settings error:", err);
+      alert("Error saving settings");
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   const fetchJobs = async () => {
@@ -133,19 +211,35 @@ export default function ShopkeeperDashboard() {
 
           {/* Nav Items */}
           <nav className="space-y-1 text-xs font-bold">
-            <a
-              href="#queue"
-              className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
+            <button
+              onClick={() => setActiveTab("queue")}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
+                activeTab === "queue"
+                  ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
+                  : "text-slate-400 hover:text-white hover:bg-white/5"
+              }`}
             >
               <LayoutDashboard className="w-4 h-4" />
               <span>Live Print Queue</span>
-            </a>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("settings")}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
+                activeTab === "settings"
+                  ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
+                  : "text-slate-400 hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <Sliders className="w-4 h-4 text-[#ffd22e]" />
+              <span>Rates &amp; Payment Settings</span>
+            </button>
 
             <button
               onClick={() => setShowStandee(true)}
               className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition text-left"
             >
-              <QrCode className="w-4 h-4 text-[#ffd22e]" />
+              <QrCode className="w-4 h-4 text-emerald-400" />
               <span>Counter QR Standee</span>
             </button>
 
@@ -154,7 +248,7 @@ export default function ShopkeeperDashboard() {
               target="_blank"
               className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition"
             >
-              <Smartphone className="w-4 h-4 text-[#10b981]" />
+              <Smartphone className="w-4 h-4 text-cyan-400" />
               <span>Customer Mobile Scan</span>
             </Link>
           </nav>
@@ -236,7 +330,30 @@ export default function ShopkeeperDashboard() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200">
+              <button
+                onClick={() => setActiveTab("queue")}
+                className={`px-3 py-1.5 rounded-lg transition ${
+                  activeTab === "queue"
+                    ? "bg-white shadow text-[#ff2e63] font-black"
+                    : "text-slate-600 hover:text-black"
+                }`}
+              >
+                Queue ({jobs.length})
+              </button>
+              <button
+                onClick={() => setActiveTab("settings")}
+                className={`px-3 py-1.5 rounded-lg transition ${
+                  activeTab === "settings"
+                    ? "bg-white shadow text-[#ff2e63] font-black"
+                    : "text-slate-600 hover:text-black"
+                }`}
+              >
+                Rates &amp; UPI
+              </button>
+            </div>
+
             <button
               onClick={() => setShowAgentModal(true)}
               className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition"
@@ -318,142 +435,336 @@ export default function ShopkeeperDashboard() {
           </div>
         </div>
 
-        {/* Live Incoming Print Queue Table */}
-        <div id="queue" className="bg-white border border-[#ece3d2] rounded-3xl overflow-hidden shadow-xl">
-          <div className="p-4 sm:p-5 border-b border-[#ece3d2] flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-black text-[#111114]">
-                Live Counter Print Queue
-              </h2>
-              <p className="text-xs text-[#64748b] mt-0.5">
-                New customer uploads appear here in real-time
-              </p>
+        {/* TAB 1: LIVE INCOMING QUEUE */}
+        {activeTab === "queue" ? (
+          <div id="queue" className="bg-white border border-[#ece3d2] rounded-3xl overflow-hidden shadow-xl">
+            <div className="p-4 sm:p-5 border-b border-[#ece3d2] flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-black text-[#111114]">
+                  Live Counter Print Queue
+                </h2>
+                <p className="text-xs text-[#64748b] mt-0.5">
+                  New customer uploads appear here in real-time
+                </p>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#ff2e63]/10 text-[#ff2e63]">
+                {jobs.length} Total Jobs
+              </span>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#ff2e63]/10 text-[#ff2e63]">
-              {jobs.length} Total Jobs
-            </span>
-          </div>
 
-          {loading ? (
-            <div className="p-12 text-center text-slate-500 text-sm font-bold">
-              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-[#ff2e63] mb-2" />
-              Loading print queue...
-            </div>
-          ) : jobs.length === 0 ? (
-            <div className="p-12 text-center text-slate-500 text-sm font-medium">
-              <Printer className="w-10 h-10 mx-auto text-slate-400 mb-2" />
-              <p className="font-bold text-[#111114]">No print jobs in queue right now.</p>
-              <p className="text-xs text-slate-400 mt-1">
-                Scan the counter QR on your phone to send a test document!
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#17171b] text-white uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="py-3 px-4">Token</th>
-                    <th className="py-3 px-4">Document</th>
-                    <th className="py-3 px-4">Settings</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">Payment</th>
-                    <th className="py-3 px-4">Print Status</th>
-                    <th className="py-3 px-4 text-right">Counter Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ece3d2]">
-                  {jobs.map((job) => (
-                    <tr key={job.id} className="hover:bg-[#fffdf8] transition">
-                      <td className="py-3.5 px-4 font-mono font-black text-[#ff2e63] text-sm">
-                        {job.id}
-                      </td>
-                      <td className="py-3.5 px-4 font-bold text-[#111114] max-w-[200px] truncate">
-                        {job.originalFileName}
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-700 font-semibold">
-                        <span>{job.totalPages} pgs</span> × {job.copies}{" "}
-                        {job.isDuplex && (
-                          <span className="text-[#ff2e63] bg-[#fff2f5] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
-                            Duplex
-                          </span>
-                        )}
-                        {job.isColor ? (
-                          <span className="text-[#ea580c] bg-[#fff7ed] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
-                            Colour
-                          </span>
-                        ) : (
-                          <span className="text-slate-600 text-[10px] ml-1 font-medium">B&amp;W</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 font-black text-sm text-[#111114]">
-                        ₹{job.totalAmount.toFixed(2)}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
-                            job.paymentStatus === "PAID"
-                              ? "bg-[#dcfce7] text-[#15803d]"
-                              : "bg-[#fef3c7] text-[#b45309]"
-                          }`}
-                        >
-                          {job.paymentStatus} ({job.paymentMethod})
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
-                            job.printStatus === "PRINTED"
-                              ? "bg-[#dcfce7] text-[#15803d]"
-                              : job.printStatus === "PRINTING"
-                              ? "bg-[#fef3c7] text-[#b45309] animate-pulse"
-                              : job.printStatus === "QUEUED"
-                              ? "bg-[#eff6ff] text-[#1d4ed8]"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
-                        >
-                          {job.printStatus}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        {job.printStatus === "AWAITING_PAYMENT" ? (
-                          <button
-                            onClick={() => handleApprove(job.id)}
-                            disabled={approvingId === job.id}
-                            className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition inline-flex items-center gap-1.5"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>
-                              {approvingId === job.id ? "Approving..." : "Approve & Print"}
-                            </span>
-                          </button>
-                        ) : job.printStatus === "FAILED" ? (
-                          <button
-                            onClick={() => handleApprove(job.id)}
-                            disabled={approvingId === job.id}
-                            className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-black text-xs shadow transition inline-flex items-center gap-1"
-                          >
-                            <RefreshCw className="w-3 h-3" />
-                            <span>Retry</span>
-                          </button>
-                        ) : job.printStatus === "QUEUED" ? (
-                          <span className="text-[#1d4ed8] font-bold text-xs italic">
-                            Queued for Agent
-                          </span>
-                        ) : job.printStatus === "PRINTED" ? (
-                          <span className="text-[#15803d] font-bold text-xs">
-                            ✓ Printed
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 text-xs">-</span>
-                        )}
-                      </td>
+            {loading ? (
+              <div className="p-12 text-center text-slate-500 text-sm font-bold">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto text-[#ff2e63] mb-2" />
+                Loading print queue...
+              </div>
+            ) : jobs.length === 0 ? (
+              <div className="p-12 text-center text-slate-500 text-sm font-medium">
+                <Printer className="w-10 h-10 mx-auto text-slate-400 mb-2" />
+                <p className="font-bold text-[#111114]">No print jobs in queue right now.</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Scan the counter QR on your phone to send a test document!
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#17171b] text-white uppercase text-[10px] tracking-wider">
+                    <tr>
+                      <th className="py-3 px-4">Token</th>
+                      <th className="py-3 px-4">Document</th>
+                      <th className="py-3 px-4">Settings</th>
+                      <th className="py-3 px-4">Amount</th>
+                      <th className="py-3 px-4">Payment</th>
+                      <th className="py-3 px-4">Print Status</th>
+                      <th className="py-3 px-4 text-right">Counter Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[#ece3d2]">
+                    {jobs.map((job) => (
+                      <tr key={job.id} className="hover:bg-[#fffdf8] transition">
+                        <td className="py-3.5 px-4 font-mono font-black text-[#ff2e63] text-sm">
+                          {job.id}
+                        </td>
+                        <td className="py-3.5 px-4 font-bold text-[#111114] max-w-[200px] truncate">
+                          {job.originalFileName}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-700 font-semibold">
+                          <span>{job.totalPages} pgs</span> × {job.copies}{" "}
+                          {job.isDuplex && (
+                            <span className="text-[#ff2e63] bg-[#fff2f5] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
+                              Duplex
+                            </span>
+                          )}
+                          {job.isColor ? (
+                            <span className="text-[#ea580c] bg-[#fff7ed] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
+                              Colour
+                            </span>
+                          ) : (
+                            <span className="text-slate-600 text-[10px] ml-1 font-medium">B&amp;W</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 font-black text-sm text-[#111114]">
+                          ₹{job.totalAmount.toFixed(2)}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                              job.paymentStatus === "PAID"
+                                ? "bg-[#dcfce7] text-[#15803d]"
+                                : "bg-[#fef3c7] text-[#b45309]"
+                            }`}
+                          >
+                            {job.paymentStatus} ({job.paymentMethod})
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                              job.printStatus === "PRINTED"
+                                ? "bg-[#dcfce7] text-[#15803d]"
+                                : job.printStatus === "PRINTING"
+                                ? "bg-[#fef3c7] text-[#b45309] animate-pulse"
+                                : job.printStatus === "QUEUED"
+                                ? "bg-[#eff6ff] text-[#1d4ed8]"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {job.printStatus}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          {job.printStatus === "AWAITING_PAYMENT" ? (
+                            <button
+                              onClick={() => handleApprove(job.id)}
+                              disabled={approvingId === job.id}
+                              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition inline-flex items-center gap-1.5"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                {approvingId === job.id ? "Approving..." : "Approve & Print"}
+                              </span>
+                            </button>
+                          ) : job.printStatus === "FAILED" ? (
+                            <button
+                              onClick={() => handleApprove(job.id)}
+                              disabled={approvingId === job.id}
+                              className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-black text-xs shadow transition inline-flex items-center gap-1"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Retry</span>
+                            </button>
+                          ) : job.printStatus === "QUEUED" ? (
+                            <span className="text-[#1d4ed8] font-bold text-xs italic">
+                              Queued for Agent
+                            </span>
+                          ) : job.printStatus === "PRINTED" ? (
+                            <span className="text-[#15803d] font-bold text-xs">
+                              ✓ Printed
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-xs">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* TAB 2: SHOP RATES & PAYMENT SETTINGS */
+          <form onSubmit={handleSaveSettings} className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#ece3d2]">
+              <div>
+                <h2 className="text-xl font-black text-[#111114] flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-[#ff2e63]" />
+                  <span>Rates &amp; Payment Configuration</span>
+                </h2>
+                <p className="text-xs text-[#64748b] mt-1">
+                  Customize customer prices per page and set your UPI ID for direct bank deposits
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-2"
+              >
+                {savingSettings ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Saving Changes...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Save All Changes</span>
+                  </>
+                )}
+              </button>
             </div>
-          )}
-        </div>
+
+            {settingsSuccess && (
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Shop rates and UPI details updated successfully! Customer upload portal reflects new prices instantly.</span>
+              </div>
+            )}
+
+            {/* Shop Identity & UPI ID */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-black uppercase text-[#111114]">
+                  Shop Display Name
+                </label>
+                <input
+                  type="text"
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                  className="w-full bg-[#fffdf8] border border-[#ece3d2] rounded-xl px-3.5 py-2.5 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                />
+                <p className="text-[10px] text-slate-400">Shown to customers on the upload portal &amp; receipts</p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-black uppercase text-[#111114]">
+                  Shop UPI ID (Direct Bank Deposit)
+                </label>
+                <input
+                  type="text"
+                  value={shopUpiId}
+                  onChange={(e) => setShopUpiId(e.target.value)}
+                  placeholder="e.g. sharma.cyber@upi or 9876543210@paytm"
+                  className="w-full bg-[#fffdf8] border border-[#ece3d2] rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                />
+                <p className="text-[10px] text-slate-400">Customer GPay / PhonePe / Paytm payments go directly here</p>
+              </div>
+            </div>
+
+            {/* Pricing Matrix */}
+            <div>
+              <div className="flex items-center gap-2 mb-3">
+                <IndianRupee className="w-4 h-4 text-emerald-600" />
+                <h3 className="text-sm font-black text-[#111114]">Per-Page Rate Card (प्रति पेज दर)</h3>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">A4 B&amp;W Single (एक तरफ)</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      value={rates.bwSingle}
+                      onChange={(e) => setRates({ ...rates, bwSingle: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">A4 B&amp;W Duplex (दोनों तरफ)</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      value={rates.bwDuplex}
+                      onChange={(e) => setRates({ ...rates, bwDuplex: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">A4 Colour Single (कलर)</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={rates.colorSingle}
+                      onChange={(e) => setRates({ ...rates, colorSingle: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">A4 Colour Duplex (दोनों तरफ)</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={rates.colorDuplex}
+                      onChange={(e) => setRates({ ...rates, colorDuplex: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">Legal Paper (लीगल पेपर)</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      value={rates.legalBw}
+                      onChange={(e) => setRates({ ...rates, legalBw: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">Minimum Order (न्यूनतम शुल्क)</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={rates.minOrder}
+                      onChange={(e) => setRates({ ...rates, minOrder: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Razorpay Gateway Status */}
+            <div className="p-4 rounded-2xl bg-[#17171b] text-white space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-[#ffd22e]" />
+                  <span className="text-xs font-bold">Razorpay Online Gateway Integration</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black">
+                  Active (All UPI Apps &amp; Cards Supported)
+                </span>
+              </div>
+
+              <p className="text-xs text-slate-400 leading-relaxed">
+                When customers pay online, the money is captured via Razorpay and PrintFlow automatically sends the print command to your physical printer without you touching the keyboard.
+              </p>
+
+              <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
+                <span>Webhook Endpoint: /api/webhooks/razorpay</span>
+                <span className="text-emerald-400">Auto-Print Webhook Active ✓</span>
+              </div>
+            </div>
+          </form>
+        )}
       </main>
 
       {/* 3. PRINTABLE COUNTER STANDEE MODAL */}

@@ -11,6 +11,7 @@ export interface DemoShopData {
   status: string;
   counterCode: string;
   apiToken: string;
+  upiId?: string;
   pricingRules: {
     paperSize: string;
     isColor: boolean;
@@ -38,6 +39,7 @@ export const FALLBACK_SHARMA_SHOP: DemoShopData = {
   status: "ACTIVE",
   counterCode: "7890",
   apiToken: "agent_sharma_cyber_live_token_99x",
+  upiId: "sharma.cyber@upi",
   printers: [
     {
       id: "p1",
@@ -306,5 +308,51 @@ export class JobStore {
       supportsDuplex: p.supportsDuplex ?? /duplex|brother|hp laserjet.*d/i.test(p.name),
       status: "ONLINE",
     }));
+  }
+
+  static async updateShopSettings(
+    slug: string,
+    settings: {
+      name?: string;
+      upiId?: string;
+      pricingRules?: {
+        paperSize: string;
+        isColor: boolean;
+        isDuplex: boolean;
+        perPagePrice: number;
+        minimumOrder: number;
+      }[];
+    }
+  ): Promise<DemoShopData> {
+    if (settings.name) FALLBACK_SHARMA_SHOP.name = settings.name;
+    if (settings.upiId) FALLBACK_SHARMA_SHOP.upiId = settings.upiId;
+    if (settings.pricingRules && Array.isArray(settings.pricingRules)) {
+      FALLBACK_SHARMA_SHOP.pricingRules = settings.pricingRules;
+    }
+
+    if (!shouldUseMockDb()) {
+      try {
+        const shop = await prisma.shop.findUnique({ where: { slug } });
+        if (shop && settings.pricingRules) {
+          await prisma.pricingRule.deleteMany({ where: { shopId: shop.id } });
+          for (const rule of settings.pricingRules) {
+            await prisma.pricingRule.create({
+              data: {
+                shopId: shop.id,
+                paperSize: rule.paperSize,
+                isColor: rule.isColor,
+                isDuplex: rule.isDuplex,
+                perPagePrice: rule.perPagePrice,
+                minimumOrder: rule.minimumOrder,
+              },
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to persist shop settings to DB:", err);
+      }
+    }
+
+    return FALLBACK_SHARMA_SHOP;
   }
 }

@@ -19,7 +19,8 @@ import {
   Sparkles,
   ChevronRight,
   Smartphone,
-  QrCode
+  QrCode,
+  CreditCard
 } from "lucide-react";
 
 interface ShopInfo {
@@ -29,11 +30,13 @@ interface ShopInfo {
   address: string;
   phone: string;
   counterCode: string;
+  upiId?: string;
   pricingRules: {
     paperSize: string;
     isColor: boolean;
     isDuplex: boolean;
     perPagePrice: number;
+    minimumOrder?: number;
   }[];
 }
 
@@ -84,14 +87,23 @@ function CustomerPrintPortalContent({
     loadShop();
   }, [slug]);
 
-  // Price Calculation
+  // Price Calculation using live shop pricing rules
   const calculateTotal = () => {
     let rate = isColor ? (isDuplex ? 18.0 : 10.0) : (isDuplex ? 3.0 : 2.0);
-    if (paperSize === "Legal") {
+    let minOrder = 2.0;
+    if (shop?.pricingRules && shop.pricingRules.length > 0) {
+      const match = shop.pricingRules.find(
+        (r) => r.paperSize === paperSize && r.isColor === isColor && r.isDuplex === isDuplex
+      );
+      if (match) {
+        rate = match.perPagePrice;
+        minOrder = match.minimumOrder || 2.0;
+      }
+    } else if (paperSize === "Legal") {
       rate = isDuplex ? 5.0 : 3.0;
     }
     const units = isDuplex ? Math.ceil(totalPages / 2) : totalPages;
-    return Math.max(2.0, units * rate * copies);
+    return Math.max(minOrder, units * rate * copies);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -165,6 +177,102 @@ function CustomerPrintPortalContent({
   }, [submittedJob?.id]);
 
   const [verifyingUpi, setVerifyingUpi] = useState(false);
+  const [payingRazorpay, setPayingRazorpay] = useState(false);
+
+  const loadRazorpayScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (typeof window !== "undefined" && (window as unknown as { Razorpay?: unknown }).Razorpay) {
+        return resolve(true);
+      }
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  const handlePayWithRazorpay = async () => {
+    if (!submittedJob?.id) return;
+    setPayingRazorpay(true);
+    try {
+      const orderRes = await fetch("/api/payments/razorpay/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId: submittedJob.id }),
+      });
+      const orderData = await orderRes.json();
+      if (!orderRes.ok || !orderData.success) {
+        alert(orderData.error || "Failed to initialize payment gateway");
+        return;
+      }
+
+      if (orderData.isMock) {
+        // Dev/Mock sandbox mode: auto-verify test transaction
+        const verifyRes = await fetch("/api/payments/razorpay/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jobId: submittedJob.id,
+            razorpay_order_id: orderData.orderId,
+            razorpay_payment_id: "pay_test_" + Date.now(),
+            razorpay_signature: "mock_sig",
+          }),
+        });
+        if (verifyRes.ok) {
+          setLiveStatus("QUEUED");
+        }
+      } else {
+        const loaded = await loadRazorpayScript();
+        if (!loaded) {
+          alert("Failed to load Razorpay SDK. Please use direct UPI QR below.");
+          return;
+        }
+
+        const options = {
+          key: orderData.keyId,
+          amount: orderData.amount,
+          currency: orderData.currency,
+          name: shop?.name || "Sharma Cyber Cafe",
+          description: `Print #${submittedJob.id} - ${submittedJob.originalFileName}`,
+          order_id: orderData.orderId,
+          handler: async function (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) {
+            const verifyRes = await fetch("/api/payments/razorpay/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                jobId: submittedJob.id,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }),
+            });
+            if (verifyRes.ok) {
+              setLiveStatus("QUEUED");
+            }
+          },
+          prefill: {
+            contact: customerPhone || "",
+          },
+          theme: {
+            color: "#ff2e63",
+          },
+        };
+
+        const rzp = new (window as unknown as { Razorpay: new (opts: typeof options) => { open: () => void } }).Razorpay(options);
+        rzp.open();
+      }
+    } catch (err) {
+      console.error("Razorpay payment error:", err);
+      alert("Payment failed to initialize");
+    } finally {
+      setPayingRazorpay(false);
+    }
+  };
 
   const handleConfirmUpiPayment = async () => {
     if (!submittedJob?.id) return;
@@ -281,7 +389,9 @@ function CustomerPrintPortalContent({
                   <div className="p-3 bg-white rounded-2xl border border-[#ff2e63]/20 inline-block shadow-sm">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={`/api/qr/upi?pa=sharma.cyber@upi&pn=${encodeURIComponent(
+                      src={`/api/qr/upi?pa=${encodeURIComponent(
+                        shop?.upiId || "sharma.cyber@upi"
+                      )}&pn=${encodeURIComponent(
                         shop?.name || "Sharma Cyber Cafe"
                       )}&am=${submittedJob.totalAmount.toFixed(2)}&tn=${submittedJob.id}`}
                       alt="UPI QR"
@@ -289,23 +399,44 @@ function CustomerPrintPortalContent({
                     />
                   </div>
 
-                  {/* Mobile 1-Tap Pay Direct Link */}
+                  {/* Payment Actions */}
                   <div className="space-y-2">
+                    {/* Razorpay Gateway Checkout Button */}
+                    <button
+                      type="button"
+                      onClick={handlePayWithRazorpay}
+                      disabled={payingRazorpay}
+                      className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-2"
+                    >
+                      {payingRazorpay ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                          <span>Opening Secure Payment Gateway...</span>
+                        </>
+                      ) : (
+                        <>
+                          <CreditCard className="w-4 h-4" />
+                          <span>Pay with Razorpay Gateway (UPI / Cards)</span>
+                        </>
+                      )}
+                    </button>
+
+                    {/* Direct Mobile UPI Intent Link */}
                     <a
-                      href={`upi://pay?pa=sharma.cyber@upi&pn=${encodeURIComponent(
+                      href={`upi://pay?pa=${shop?.upiId || "sharma.cyber@upi"}&pn=${encodeURIComponent(
                         shop?.name || "Sharma Cyber Cafe"
                       )}&am=${submittedJob.totalAmount.toFixed(2)}&tn=${submittedJob.id}&cu=INR`}
-                      className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-2"
+                      className="w-full py-2.5 rounded-xl bg-[#10b981] hover:bg-[#059669] text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-1.5"
                     >
                       <Smartphone className="w-4 h-4" />
-                      <span>Pay ₹{submittedJob.totalAmount.toFixed(2)} with PhonePe / GPay</span>
+                      <span>Direct 1-Tap UPI (GPay / PhonePe App)</span>
                     </a>
 
                     <button
                       type="button"
                       onClick={handleConfirmUpiPayment}
                       disabled={verifyingUpi}
-                      className="w-full py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
+                      className="w-full py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
                     >
                       {verifyingUpi ? (
                         <>
@@ -315,7 +446,7 @@ function CustomerPrintPortalContent({
                       ) : (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>I Have Paid / Auto-Verify &amp; Print</span>
+                          <span>Auto-Verify Paid Transaction</span>
                         </>
                       )}
                     </button>

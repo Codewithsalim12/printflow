@@ -140,11 +140,11 @@ const memoryUsers = (globalForStore.__printflowUsers ??= new Map<string, InMemor
   ],
 ]));
 
-// Auto-detect if we should run in pure mock mode (default for dev unless real remote DB is configured)
+// Use mock mode only when ENABLE_MOCK_DB is "true" or DATABASE_URL is missing
 export function shouldUseMockDb(): boolean {
+  if (process.env.ENABLE_MOCK_DB === "false") return false;
   if (process.env.ENABLE_MOCK_DB === "true") return true;
   if (!process.env.DATABASE_URL) return true;
-  if (process.env.DATABASE_URL.includes("localhost:5432")) return true;
   return false;
 }
 

@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
         "install-autostart.bat",
         "uninstall-autostart.bat",
         "run-silent.vbs",
+        "PrintFlow-Agent.exe",
       ];
 
       for (const item of items) {

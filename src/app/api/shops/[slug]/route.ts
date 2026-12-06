@@ -13,7 +13,8 @@ export async function GET(
       return NextResponse.json({ error: "Shop not found" }, { status: 404 });
     }
 
-    const { apiToken: _secretToken, ...publicShop } = shop;
+    const publicShop: Partial<typeof shop> = { ...shop };
+    delete publicShop.apiToken;
     return NextResponse.json({ shop: publicShop });
   } catch (error) {
     console.error("Error fetching shop:", error);

@@ -4,12 +4,10 @@ import React, { useState, useEffect, use } from "react";
 import Link from "next/link";
 import {
   UploadCloud,
-  FileText,
   Printer,
   ShieldCheck,
   CheckCircle2,
   Clock,
-  IndianRupee,
   Lock,
   ArrowRight,
   RefreshCw,
@@ -17,11 +15,17 @@ import {
   Copy,
   Check,
   Sparkles,
-  ChevronRight,
   Smartphone,
-  QrCode,
   CreditCard
 } from "lucide-react";
+
+interface SubmittedPrintJob {
+  id: string;
+  originalFileName: string;
+  totalAmount: number;
+  paymentMethod: string;
+  printStatus: string;
+}
 
 interface ShopInfo {
   id: string;
@@ -57,16 +61,16 @@ function CustomerPrintPortalContent({
   const [copies, setCopies] = useState<number>(1);
   const [isColor, setIsColor] = useState<boolean>(false);
   const [isDuplex, setIsDuplex] = useState<boolean>(false);
-  const [paperSize, setPaperSize] = useState<string>("A4");
+  const [paperSize] = useState<string>("A4");
   const [isPasswordProtected, setIsPasswordProtected] = useState<boolean>(false);
   const [pdfPassword, setPdfPassword] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<"PAY_AT_COUNTER" | "UPI">("PAY_AT_COUNTER");
-  const [customerPhone, setCustomerPhone] = useState<string>("");
+  const [customerPhone] = useState<string>("");
 
   // Stepper & Status
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [submittedJob, setSubmittedJob] = useState<any | null>(null);
+  const [submittedJob, setSubmittedJob] = useState<SubmittedPrintJob | null>(null);
   const [liveStatus, setLiveStatus] = useState<string>("");
   const [copiedToken, setCopiedToken] = useState(false);
 

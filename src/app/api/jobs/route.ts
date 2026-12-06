@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { StorageService } from "@/lib/storage";
-import { JobStore } from "@/lib/store";
+import { JobStore, isShopSubscriptionActive } from "@/lib/store";
 import { getSessionFromRequest } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
@@ -53,6 +53,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Print shop not found" }, { status: 404 });
     }
 
+    const subStatus = isShopSubscriptionActive(shop);
+    if (!subStatus.active) {
+      return NextResponse.json(
+        { error: subStatus.reason || "Shop subscription inactive." },
+        { status: 402 }
+      );
+    }
+
     let perPagePrice = isColor ? (isDuplex ? 18.0 : 10.0) : (isDuplex ? 3.0 : 2.0);
     let minOrder = 2.0;
 
@@ -95,7 +103,8 @@ export async function POST(request: NextRequest) {
       ...(pdfPassword ? { pdfPassword } : {}),
     });
 
-    const { pdfPassword: _pw, ...safeJob } = job;
+    const safeJob = { ...job };
+    delete safeJob.pdfPassword;
     return NextResponse.json({
       success: true,
       job: safeJob,
@@ -116,7 +125,11 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const shopId = session?.shopId || searchParams.get("shopId") || "shop_sharma_001";
     const jobs = await JobStore.getAllJobsForShop(shopId);
-    const safeJobs = jobs.map(({ pdfPassword: _pw, ...rest }) => rest);
+    const safeJobs = jobs.map((j) => {
+      const rest = { ...j };
+      delete rest.pdfPassword;
+      return rest;
+    });
     return NextResponse.json({ jobs: safeJobs });
   } catch (error) {
     console.error("Error fetching jobs:", error);

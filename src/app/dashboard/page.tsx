@@ -11,23 +11,17 @@ import {
   Clock,
   QrCode,
   Copy,
-  ExternalLink,
   RefreshCw,
-  AlertCircle,
   Download,
-  Key,
-  ShieldCheck,
   Check,
   Smartphone,
-  ChevronRight,
-  TrendingUp,
   LayoutDashboard,
-  Settings,
   Save,
-  Sparkles,
   CreditCard,
   Sliders,
-  LogOut
+  LogOut,
+  BarChart3,
+  FileSpreadsheet
 } from "lucide-react";
 
 interface PrintJob {
@@ -46,17 +40,49 @@ interface PrintJob {
   createdAt: string;
 }
 
+interface PricingRuleItem {
+  paperSize: string;
+  isColor: boolean;
+  isDuplex: boolean;
+  perPagePrice: number;
+  minimumOrder?: number;
+}
+
+interface PrinterItem {
+  id: string;
+  name: string;
+  isColor: boolean;
+  status: string;
+}
+
+interface ShopPayload {
+  id?: string;
+  slug?: string;
+  apiToken?: string;
+  counterCode?: string;
+  ownerName?: string;
+  name?: string;
+  plan?: string;
+  subscriptionExpiresAt?: string;
+  upiId?: string;
+  defaultBwPrinter?: string;
+  defaultColorPrinter?: string;
+  printers?: PrinterItem[];
+  pricingRules?: PricingRuleItem[];
+}
+
 export default function ShopkeeperDashboard() {
   const router = useRouter();
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState<"queue" | "settings">("queue");
+  const [activeTab, setActiveTab] = useState<"queue" | "reports" | "settings">("queue");
+  const [reportRange, setReportRange] = useState<"today" | "7d" | "all">("today");
   const [jobs, setJobs] = useState<PrintJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [showStandee, setShowStandee] = useState(false);
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
-  const [printers, setPrinters] = useState<{ id: string; name: string; isColor: boolean; status: string }[]>([]);
+  const [printers, setPrinters] = useState<PrinterItem[]>([]);
 
   // Authenticated Shop Context
   const [shopId, setShopId] = useState("shop_sharma_001");
@@ -64,6 +90,8 @@ export default function ShopkeeperDashboard() {
   const [agentToken, setAgentToken] = useState("agent_sharma_cyber_live_token_99x");
   const [counterCode, setCounterCode] = useState("7890");
   const [ownerName, setOwnerName] = useState("Rakesh Sharma");
+  const [shopPlan, setShopPlan] = useState("PRO");
+  const [subscriptionExpiresAt, setSubscriptionExpiresAt] = useState<string | undefined>(undefined);
 
   // Shop Settings State
   const [shopName, setShopName] = useState("Sharma Cyber Cafe & Xerox Center");
@@ -81,13 +109,15 @@ export default function ShopkeeperDashboard() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState(false);
 
-  const applyShopPayload = useCallback((shop: any, syncFormFields = true) => {
+  const applyShopPayload = useCallback((shop: ShopPayload, syncFormFields = true) => {
     if (!shop) return;
     if (shop.id) setShopId(shop.id);
     if (shop.slug) setShopSlug(shop.slug);
     if (shop.apiToken) setAgentToken(shop.apiToken);
     if (shop.counterCode) setCounterCode(shop.counterCode);
     if (shop.ownerName) setOwnerName(shop.ownerName);
+    if (shop.plan) setShopPlan(shop.plan);
+    if (shop.subscriptionExpiresAt !== undefined) setSubscriptionExpiresAt(shop.subscriptionExpiresAt);
     if (shop.printers) setPrinters(shop.printers);
 
     if (!syncFormFields) return;
@@ -99,11 +129,11 @@ export default function ShopkeeperDashboard() {
 
     if (shop.pricingRules && Array.isArray(shop.pricingRules)) {
       const rules = shop.pricingRules;
-      const bwS = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && !r.isDuplex);
-      const bwD = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && r.isDuplex);
-      const colS = rules.find((r: any) => r.paperSize === "A4" && r.isColor && !r.isDuplex);
-      const colD = rules.find((r: any) => r.paperSize === "A4" && r.isColor && r.isDuplex);
-      const leg = rules.find((r: any) => r.paperSize === "Legal");
+      const bwS = rules.find((r) => r.paperSize === "A4" && !r.isColor && !r.isDuplex);
+      const bwD = rules.find((r) => r.paperSize === "A4" && !r.isColor && r.isDuplex);
+      const colS = rules.find((r) => r.paperSize === "A4" && r.isColor && !r.isDuplex);
+      const colD = rules.find((r) => r.paperSize === "A4" && r.isColor && r.isDuplex);
+      const leg = rules.find((r) => r.paperSize === "Legal");
 
       setRates({
         bwSingle: bwS?.perPagePrice ?? 2.0,
@@ -266,6 +296,76 @@ export default function ShopkeeperDashboard() {
   const todayRevenue = printedJobs.reduce((sum, j) => sum + j.totalAmount, 0);
   const totalPagesPrinted = printedJobs.reduce((sum, j) => sum + j.totalPages * j.copies, 0);
 
+  // Reports Filtering & Analytics
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const sevenDaysAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+
+  const filteredReportJobs = jobs.filter((j) => {
+    const t = new Date(j.createdAt).getTime();
+    if (reportRange === "today") return t >= startOfToday;
+    if (reportRange === "7d") return t >= sevenDaysAgo;
+    return true;
+  });
+
+  const reportPaidJobs = filteredReportJobs.filter(
+    (j) => j.paymentStatus === "PAID" || j.printStatus === "PRINTED"
+  );
+  const reportTotalRevenue = reportPaidJobs.reduce((s, j) => s + j.totalAmount, 0);
+  const reportUpiRevenue = reportPaidJobs
+    .filter((j) => j.paymentMethod === "UPI")
+    .reduce((s, j) => s + j.totalAmount, 0);
+  const reportCashRevenue = reportPaidJobs
+    .filter((j) => j.paymentMethod !== "UPI")
+    .reduce((s, j) => s + j.totalAmount, 0);
+  const reportBwPages = reportPaidJobs
+    .filter((j) => !j.isColor)
+    .reduce((s, j) => s + j.totalPages * j.copies, 0);
+  const reportColorPages = reportPaidJobs
+    .filter((j) => j.isColor)
+    .reduce((s, j) => s + j.totalPages * j.copies, 0);
+
+  const exportDaybookCsv = () => {
+    const header = [
+      "Token",
+      "Date",
+      "Document",
+      "Pages",
+      "Copies",
+      "ColorMode",
+      "Sides",
+      "PaperSize",
+      "AmountINR",
+      "PaymentMethod",
+      "PaymentStatus",
+      "PrintStatus",
+    ];
+    const rows = filteredReportJobs.map((j) => [
+      j.id,
+      new Date(j.createdAt).toLocaleString("en-IN").replace(/,/g, ""),
+      `"${j.originalFileName.replace(/"/g, '""')}"`,
+      j.totalPages,
+      j.copies,
+      j.isColor ? "Colour" : "B&W",
+      j.isDuplex ? "Duplex" : "Single",
+      j.paperSize,
+      j.totalAmount.toFixed(2),
+      j.paymentMethod,
+      j.paymentStatus,
+      j.printStatus,
+    ]);
+    const csv = "\uFEFF" + [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `PrintFlow-Daybook-${shopSlug}-${reportRange}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="min-h-screen bg-[#fff9ec] text-[#111114] flex flex-col md:flex-row selection:bg-[#ffd22e]">
       {/* 1. LEFT SIDEBAR */}
@@ -294,6 +394,18 @@ export default function ShopkeeperDashboard() {
             >
               <LayoutDashboard className="w-4 h-4" />
               <span>Live Print Queue</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("reports")}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
+                activeTab === "reports"
+                  ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
+                  : "text-slate-400 hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 text-emerald-400" />
+              <span>Reports &amp; Daybook</span>
             </button>
 
             <button
@@ -408,9 +520,15 @@ export default function ShopkeeperDashboard() {
               <span className="px-2.5 py-0.5 rounded-full bg-[#10b981]/15 text-[#047857] border border-[#10b981]/30 text-xs font-black">
                 Counter Code: {counterCode}
               </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#ffd22e]/30 text-[#111114] text-[10px] font-black uppercase">
+                Plan: {shopPlan}
+              </span>
             </div>
             <p className="text-xs text-[#64748b] mt-0.5">
               Live automated Xerox counter • Zero WhatsApp downloads
+              {subscriptionExpiresAt
+                ? ` • Valid till ${new Date(subscriptionExpiresAt).toLocaleDateString("en-IN")}`
+                : ""}
             </p>
           </div>
 
@@ -425,6 +543,16 @@ export default function ShopkeeperDashboard() {
                 }`}
               >
                 Queue ({jobs.length})
+              </button>
+              <button
+                onClick={() => setActiveTab("reports")}
+                className={`px-3 py-1.5 rounded-lg transition ${
+                  activeTab === "reports"
+                    ? "bg-white shadow text-[#ff2e63] font-black"
+                    : "text-slate-600 hover:text-black"
+                }`}
+              >
+                Reports
               </button>
               <button
                 onClick={() => setActiveTab("settings")}
@@ -656,7 +784,7 @@ export default function ShopkeeperDashboard() {
               </div>
             )}
           </div>
-        ) : (
+        ) : activeTab === "settings" ? (
           /* TAB 2: SHOP RATES & PAYMENT SETTINGS */
           <form onSubmit={handleSaveSettings} className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#ece3d2]">
@@ -901,6 +1029,135 @@ export default function ShopkeeperDashboard() {
               </div>
             </div>
           </form>
+        ) : (
+          /* TAB 3: REPORTS & DAYBOOK */
+          <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ece3d2]">
+              <div>
+                <h2 className="text-xl font-black text-[#111114] flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-[#ff2e63]" />
+                  <span>Daily Accounting &amp; Daybook</span>
+                </h2>
+                <p className="text-xs text-[#64748b] mt-1">
+                  Track Cash vs. Online UPI earnings, paper count, and export CSV reports
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200">
+                  {(["today", "7d", "all"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setReportRange(r)}
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        reportRange === r
+                          ? "bg-white shadow text-[#111114] font-black"
+                          : "text-slate-500 hover:text-black"
+                      }`}
+                    >
+                      {r === "today" ? "Today" : r === "7d" ? "Last 7 Days" : "All Time"}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={exportDaybookCsv}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 text-white font-black text-xs shadow-md transition flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Export CSV Daybook</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Financial Breakdown Grid */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-4 rounded-2xl bg-[#fff9ec] border border-[#ece3d2]">
+                <div className="text-[11px] font-bold text-slate-600">Total Collected</div>
+                <div className="text-2xl font-black text-[#ff2e63] mt-1">
+                  ₹{reportTotalRevenue.toFixed(2)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 font-bold">
+                  {reportPaidJobs.length} paid orders
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+                <div className="text-[11px] font-bold text-emerald-800">Online UPI / Razorpay</div>
+                <div className="text-2xl font-black text-emerald-700 mt-1">
+                  ₹{reportUpiRevenue.toFixed(2)}
+                </div>
+                <div className="text-[10px] text-emerald-600 mt-1 font-bold">
+                  0% fee direct to bank
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
+                <div className="text-[11px] font-bold text-amber-800">Cash / Counter QR</div>
+                <div className="text-2xl font-black text-amber-700 mt-1">
+                  ₹{reportCashRevenue.toFixed(2)}
+                </div>
+                <div className="text-[10px] text-amber-700 mt-1 font-bold">
+                  Approved at counter
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] font-bold text-slate-600">Paper Usage</div>
+                <div className="text-2xl font-black text-[#111114] mt-1">
+                  {reportBwPages + reportColorPages} pgs
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 font-bold">
+                  {reportBwPages} B&amp;W • {reportColorPages} Colour
+                </div>
+              </div>
+            </div>
+
+            {/* Transaction Ledger */}
+            {filteredReportJobs.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500 font-bold bg-[#fffdf8] rounded-2xl border border-[#ece3d2]">
+                No print transactions recorded for this period yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-[#ece3d2] rounded-2xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#17171b] text-white uppercase text-[10px]">
+                    <tr>
+                      <th className="py-2.5 px-4">Token</th>
+                      <th className="py-2.5 px-4">Time</th>
+                      <th className="py-2.5 px-4">File</th>
+                      <th className="py-2.5 px-4">Volume</th>
+                      <th className="py-2.5 px-4">Mode</th>
+                      <th className="py-2.5 px-4 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ece3d2]">
+                    {filteredReportJobs.map((job) => (
+                      <tr key={`rep_${job.id}`} className="hover:bg-[#fffdf8]">
+                        <td className="py-2.5 px-4 font-mono font-bold text-[#ff2e63]">{job.id}</td>
+                        <td className="py-2.5 px-4 text-slate-500">
+                          {new Date(job.createdAt).toLocaleString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </td>
+                        <td className="py-2.5 px-4 font-bold max-w-[180px] truncate">{job.originalFileName}</td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {job.totalPages * job.copies} pgs ({job.isColor ? "Colour" : "B&W"})
+                        </td>
+                        <td className="py-2.5 px-4 font-bold">{job.paymentMethod}</td>
+                        <td className="py-2.5 px-4 text-right font-black">₹{job.totalAmount.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         )}
       </main>
 

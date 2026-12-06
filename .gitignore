@@ -38,6 +38,8 @@ yarn-error.log*
 # local storage and agent spool
 /uploads
 /temp_print_spool
+/agent/temp_print_spool
+/agent/PrintFlow-Agent.exe
 
 # vercel
 .vercel

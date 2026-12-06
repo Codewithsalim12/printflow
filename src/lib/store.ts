@@ -13,6 +13,7 @@ export interface DemoShopData {
   city?: string;
   status: string;
   plan?: string;
+  subscriptionExpiresAt?: string;
   counterCode: string;
   apiToken: string;
   upiId?: string;
@@ -157,6 +158,27 @@ function slugifyShopName(name: string): string {
   return base || `shop-${Date.now().toString().slice(-4)}`;
 }
 
+const PLAN_META: Record<string, { days: number; amount: number }> = {
+  FREE_TRIAL: { days: 2, amount: 0 },
+  BASIC: { days: 30, amount: 49 },
+  STANDARD: { days: 180, amount: 249 },
+  PRO: { days: 365, amount: 499 },
+  LIFETIME: { days: 36500, amount: 1499 },
+};
+
+export function isShopSubscriptionActive(shop: DemoShopData): { active: boolean; reason?: string } {
+  if (shop.status && shop.status !== "ACTIVE") {
+    return { active: false, reason: `Shop account is currently ${shop.status.toLowerCase()}.` };
+  }
+  if (shop.subscriptionExpiresAt) {
+    const expiry = new Date(shop.subscriptionExpiresAt).getTime();
+    if (!Number.isNaN(expiry) && expiry < Date.now()) {
+      return { active: false, reason: "Shop subscription plan has expired. Please renew on the dashboard." };
+    }
+  }
+  return { active: true };
+}
+
 function mapDbShop(dbShop: {
   id: string;
   slug: string;
@@ -169,6 +191,11 @@ function mapDbShop(dbShop: {
   plan: string;
   counterCode: string | null;
   apiToken: string;
+  subscriptions?: {
+    plan: string;
+    expiresAt: Date;
+    status: string;
+  }[];
   printers: {
     id: string;
     name: string;
@@ -188,6 +215,7 @@ function mapDbShop(dbShop: {
 }): DemoShopData {
   const bwPrinter = dbShop.printers.find((p) => p.isDefaultBw)?.name || "";
   const colorPrinter = dbShop.printers.find((p) => p.isDefaultColor)?.name || "";
+  const latestSub = dbShop.subscriptions?.[0];
   return {
     id: dbShop.id,
     slug: dbShop.slug,
@@ -197,7 +225,8 @@ function mapDbShop(dbShop: {
     phone: dbShop.phone || "",
     address: dbShop.address || "",
     status: dbShop.status,
-    plan: dbShop.plan,
+    plan: latestSub?.plan || dbShop.plan,
+    subscriptionExpiresAt: latestSub ? latestSub.expiresAt.toISOString() : undefined,
     counterCode: dbShop.counterCode || "1234",
     apiToken: dbShop.apiToken,
     defaultBwPrinter: bwPrinter,
@@ -225,7 +254,11 @@ export class JobStore {
       try {
         const dbShop = await prisma.shop.findUnique({
           where: { slug },
-          include: { pricingRules: true, printers: true },
+          include: {
+            pricingRules: true,
+            printers: true,
+            subscriptions: { orderBy: { createdAt: "desc" }, take: 1 },
+          },
         });
         if (dbShop) {
           return mapDbShop(dbShop);
@@ -247,7 +280,11 @@ export class JobStore {
       try {
         const dbShop = await prisma.shop.findUnique({
           where: { id: shopId },
-          include: { pricingRules: true, printers: true },
+          include: {
+            pricingRules: true,
+            printers: true,
+            subscriptions: { orderBy: { createdAt: "desc" }, take: 1 },
+          },
         });
         if (dbShop) return mapDbShop(dbShop);
       } catch {}
@@ -273,7 +310,11 @@ export class JobStore {
       try {
         const dbShop = await prisma.shop.findFirst({
           where: { apiToken: token },
-          include: { pricingRules: true, printers: true },
+          include: {
+            pricingRules: true,
+            printers: true,
+            subscriptions: { orderBy: { createdAt: "desc" }, take: 1 },
+          },
         });
         if (dbShop) return mapDbShop(dbShop);
       } catch {}
@@ -335,6 +376,10 @@ export class JobStore {
     const userId = `user_${Math.random().toString(36).substring(2, 10)}`;
     const passwordHash = hashPassword(input.password);
 
+    const planCode = input.plan || "FREE_TRIAL";
+    const planMeta = PLAN_META[planCode] || PLAN_META.FREE_TRIAL;
+    const expiresAt = new Date(Date.now() + planMeta.days * 24 * 60 * 60 * 1000);
+
     const newShop: DemoShopData = {
       id: shopId,
       slug,
@@ -345,7 +390,8 @@ export class JobStore {
       address: input.address?.trim() || `${input.city?.trim() || "Main Market"}`,
       city: input.city?.trim() || "",
       status: "ACTIVE",
-      plan: input.plan || "FREE_TRIAL",
+      plan: planCode,
+      subscriptionExpiresAt: expiresAt.toISOString(),
       counterCode,
       apiToken,
       upiId: input.upiId?.trim() || "",
@@ -376,11 +422,19 @@ export class JobStore {
           phone: newShop.phone,
           address: newShop.address,
           status: "ACTIVE",
-          plan: newShop.plan || "FREE_TRIAL",
+          plan: planCode,
           apiToken,
           counterCode,
           pricingRules: {
             create: newShop.pricingRules,
+          },
+          subscriptions: {
+            create: {
+              plan: planCode,
+              expiresAt,
+              status: "ACTIVE",
+              amount: planMeta.amount,
+            },
           },
           users: {
             create: {
@@ -413,7 +467,15 @@ export class JobStore {
       try {
         let userRecord = await prisma.user.findUnique({
           where: { email: emailCandidate },
-          include: { shop: { include: { pricingRules: true, printers: true } } },
+          include: {
+            shop: {
+              include: {
+                pricingRules: true,
+                printers: true,
+                subscriptions: { orderBy: { createdAt: "desc" }, take: 1 },
+              },
+            },
+          },
         });
 
         // Allow logging in with Shop ID or slug as well
@@ -424,6 +486,7 @@ export class JobStore {
               users: { take: 1 },
               pricingRules: true,
               printers: true,
+              subscriptions: { orderBy: { createdAt: "desc" }, take: 1 },
             },
           });
           if (shopMatch && shopMatch.users[0]) {

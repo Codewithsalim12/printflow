@@ -12,11 +12,14 @@ import { execFile, exec } from "child_process";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirnameResolved = path.dirname(__filename);
+const BASE_DIR = path.basename(process.execPath).toLowerCase() === "printflow-agent.exe"
+  ? path.dirname(process.execPath)
+  : __dirnameResolved;
 
 // Load local config.json if present (generated automatically for shopkeeper)
 let localConfig = {};
-const configPath = path.resolve(__dirname, "./config.json");
+const configPath = path.resolve(BASE_DIR, "./config.json");
 if (fs.existsSync(configPath)) {
   try {
     localConfig = JSON.parse(fs.readFileSync(configPath, "utf-8"));
@@ -28,8 +31,8 @@ const CONFIG = {
   agentToken: process.env.PRINTFLOW_AGENT_TOKEN || localConfig.agentToken || "agent_sharma_cyber_live_token_99x",
   shopId: process.env.PRINTFLOW_SHOP_ID || localConfig.shopId || "shop_sharma_001",
   pollIntervalMs: 2500,
-  tempDir: path.resolve(__dirname, "./temp_print_spool"),
-  sumatraBin: path.resolve(__dirname, "./bin/SumatraPDF.exe"),
+  tempDir: path.resolve(BASE_DIR, "./temp_print_spool"),
+  sumatraBin: path.resolve(BASE_DIR, "./bin/SumatraPDF.exe"),
 };
 
 // Ensure temporary spool directory exists
@@ -200,7 +203,7 @@ function printSilentlyWithSumatra(pdfPath, printerName, options = {}) {
     const sumatraExe = fs.existsSync(CONFIG.sumatraBin)
       ? CONFIG.sumatraBin
       : path.resolve(
-          __dirname,
+          BASE_DIR,
           "../node_modules/pdf-to-printer/dist/SumatraPDF-3.4.6-32.exe"
         );
 
@@ -352,7 +355,7 @@ async function pollQueue() {
         }
       }
     }
-  } catch (err) {
+  } catch {
     // Server might be temporarily booting; silent wait
   }
 }

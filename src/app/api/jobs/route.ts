@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { StorageService } from "@/lib/storage";
 import { JobStore } from "@/lib/store";
+import { getSessionFromRequest } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,6 +18,7 @@ export async function POST(request: NextRequest) {
     const paymentMethod = (formData.get("paymentMethod") as string) || "PAY_AT_COUNTER";
     const customerPhone = (formData.get("customerPhone") as string) || "";
     const customerName = (formData.get("customerName") as string) || "";
+    const pdfPassword = (formData.get("pdfPassword") as string) || "";
 
     if (!file) {
       return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
@@ -47,20 +49,24 @@ export async function POST(request: NextRequest) {
 
     // Calculate Price according to Shop Pricing Rules
     const shop = await JobStore.getShop(shopSlug);
-    let perPagePrice = isColor ? (isDuplex ? 18.0 : 10.0) : (isDuplex ? 3.0 : 2.0);
+    if (!shop) {
+      return NextResponse.json({ error: "Print shop not found" }, { status: 404 });
+    }
 
-    if (shop) {
-      const rule = shop.pricingRules.find(
-        (r) => r.paperSize === paperSize && r.isColor === isColor && r.isDuplex === isDuplex
-      );
-      if (rule) {
-        perPagePrice = rule.perPagePrice;
-      }
+    let perPagePrice = isColor ? (isDuplex ? 18.0 : 10.0) : (isDuplex ? 3.0 : 2.0);
+    let minOrder = 2.0;
+
+    const rule = shop.pricingRules.find(
+      (r) => r.paperSize === paperSize && r.isColor === isColor && r.isDuplex === isDuplex
+    );
+    if (rule) {
+      perPagePrice = rule.perPagePrice;
+      minOrder = rule.minimumOrder || 2.0;
     }
 
     // For duplex, total sheets = Math.ceil(totalPages / 2), but per sheet pricing applies
     const chargeableUnits = isDuplex ? Math.ceil(totalPages / 2) : totalPages;
-    const calculatedAmount = Math.max(2.0, chargeableUnits * perPagePrice * copies);
+    const calculatedAmount = Math.max(minOrder, chargeableUnits * perPagePrice * copies);
 
     // Initial status for all print jobs:
     // PENDING payment until confirmed via UPI or approved at counter by shopkeeper
@@ -68,7 +74,7 @@ export async function POST(request: NextRequest) {
     const printStatus = "AWAITING_PAYMENT";
 
     const job = await JobStore.createJob({
-      shopId: shop?.id || shopId,
+      shopId: shop.id || shopId,
       originalFileName: file.name,
       fileKey: stored.key,
       fileUrl: stored.url,
@@ -86,6 +92,7 @@ export async function POST(request: NextRequest) {
       printStatus,
       customerPhone,
       customerName,
+      ...(pdfPassword ? { pdfPassword } : {}),
     });
 
     return NextResponse.json({
@@ -104,8 +111,9 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
+    const session = getSessionFromRequest(request);
     const { searchParams } = new URL(request.url);
-    const shopId = searchParams.get("shopId") || "shop_sharma_001";
+    const shopId = session?.shopId || searchParams.get("shopId") || "shop_sharma_001";
     const jobs = await JobStore.getAllJobsForShop(shopId);
     return NextResponse.json({ jobs });
   } catch (error) {

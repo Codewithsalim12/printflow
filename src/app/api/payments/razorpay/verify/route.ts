@@ -42,3 +42,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Failed to verify payment" }, { status: 500 });
   }
 }
+

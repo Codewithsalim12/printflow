@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { JobStore } from "@/lib/store";
+import { getSessionFromRequest } from "@/lib/auth";
 
 export async function GET(
   request: NextRequest,
@@ -20,6 +21,8 @@ export async function GET(
         name: shop.name,
         slug: shop.slug,
         upiId: shop.upiId || "sharma.cyber@upi",
+        defaultBwPrinter: shop.defaultBwPrinter || "",
+        defaultColorPrinter: shop.defaultColorPrinter || "",
         pricingRules: shop.pricingRules,
         printers: shop.printers,
       },
@@ -36,18 +39,25 @@ export async function POST(
 ) {
   try {
     const { slug } = await params;
+    const session = getSessionFromRequest(request);
+    if (session && session.shopSlug !== slug) {
+      return NextResponse.json({ error: "Forbidden for this shop" }, { status: 403 });
+    }
+
     const body = await request.json();
-    const { name, upiId, pricingRules } = body;
+    const { name, upiId, defaultBwPrinter, defaultColorPrinter, pricingRules } = body;
 
     const updated = await JobStore.updateShopSettings(slug, {
       name,
       upiId,
+      defaultBwPrinter,
+      defaultColorPrinter,
       pricingRules,
     });
 
     return NextResponse.json({
       success: true,
-      message: "Shop settings and rates updated successfully!",
+      message: "Shop settings, printers, and rates updated successfully!",
       shop: updated,
     });
   } catch (error) {

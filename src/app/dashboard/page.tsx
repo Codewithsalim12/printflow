@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Printer,
   IndianRupee,
@@ -25,7 +26,8 @@ import {
   Save,
   Sparkles,
   CreditCard,
-  Sliders
+  Sliders,
+  LogOut
 } from "lucide-react";
 
 interface PrintJob {
@@ -45,6 +47,8 @@ interface PrintJob {
 }
 
 export default function ShopkeeperDashboard() {
+  const router = useRouter();
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState<"queue" | "settings">("queue");
   const [jobs, setJobs] = useState<PrintJob[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,9 +58,18 @@ export default function ShopkeeperDashboard() {
   const [copiedToken, setCopiedToken] = useState(false);
   const [printers, setPrinters] = useState<{ id: string; name: string; isColor: boolean; status: string }[]>([]);
 
+  // Authenticated Shop Context
+  const [shopId, setShopId] = useState("shop_sharma_001");
+  const [shopSlug, setShopSlug] = useState("sharma-cyber-cafe");
+  const [agentToken, setAgentToken] = useState("agent_sharma_cyber_live_token_99x");
+  const [counterCode, setCounterCode] = useState("7890");
+  const [ownerName, setOwnerName] = useState("Rakesh Sharma");
+
   // Shop Settings State
   const [shopName, setShopName] = useState("Sharma Cyber Cafe & Xerox Center");
   const [shopUpiId, setShopUpiId] = useState("sharma.cyber@upi");
+  const [defaultBwPrinter, setDefaultBwPrinter] = useState("");
+  const [defaultColorPrinter, setDefaultColorPrinter] = useState("");
   const [rates, setRates] = useState({
     bwSingle: 2.0,
     bwDuplex: 3.0,
@@ -68,41 +81,49 @@ export default function ShopkeeperDashboard() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState(false);
 
-  const shopSlug = "sharma-cyber-cafe";
-  const agentToken = "agent_sharma_cyber_live_token_99x";
-  const counterCode = "7890";
+  const applyShopPayload = useCallback((shop: any) => {
+    if (!shop) return;
+    if (shop.id) setShopId(shop.id);
+    if (shop.slug) setShopSlug(shop.slug);
+    if (shop.apiToken) setAgentToken(shop.apiToken);
+    if (shop.counterCode) setCounterCode(shop.counterCode);
+    if (shop.ownerName) setOwnerName(shop.ownerName);
+    if (shop.name) setShopName(shop.name);
+    if (shop.upiId !== undefined) setShopUpiId(shop.upiId);
+    if (shop.defaultBwPrinter !== undefined) setDefaultBwPrinter(shop.defaultBwPrinter);
+    if (shop.defaultColorPrinter !== undefined) setDefaultColorPrinter(shop.defaultColorPrinter);
+    if (shop.printers) setPrinters(shop.printers);
 
-  const fetchShopData = async () => {
+    if (shop.pricingRules && Array.isArray(shop.pricingRules)) {
+      const rules = shop.pricingRules;
+      const bwS = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && !r.isDuplex);
+      const bwD = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && r.isDuplex);
+      const colS = rules.find((r: any) => r.paperSize === "A4" && r.isColor && !r.isDuplex);
+      const colD = rules.find((r: any) => r.paperSize === "A4" && r.isColor && r.isDuplex);
+      const leg = rules.find((r: any) => r.paperSize === "Legal");
+
+      setRates({
+        bwSingle: bwS?.perPagePrice ?? 2.0,
+        bwDuplex: bwD?.perPagePrice ?? 3.0,
+        colorSingle: colS?.perPagePrice ?? 10.0,
+        colorDuplex: colD?.perPagePrice ?? 18.0,
+        legalBw: leg?.perPagePrice ?? 3.0,
+        minOrder: bwS?.minimumOrder ?? 2.0,
+      });
+    }
+  }, []);
+
+  const fetchShopData = useCallback(async (slugToLoad: string) => {
     try {
-      const res = await fetch(`/api/shops/${shopSlug}`);
+      const res = await fetch(`/api/shops/${slugToLoad}`);
       if (res.ok) {
         const data = await res.json();
         if (data.shop) {
-          if (data.shop.name) setShopName(data.shop.name);
-          if (data.shop.upiId) setShopUpiId(data.shop.upiId);
-          if (data.shop.printers) setPrinters(data.shop.printers);
-
-          if (data.shop.pricingRules && Array.isArray(data.shop.pricingRules)) {
-            const rules = data.shop.pricingRules;
-            const bwS = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && !r.isDuplex);
-            const bwD = rules.find((r: any) => r.paperSize === "A4" && !r.isColor && r.isDuplex);
-            const colS = rules.find((r: any) => r.paperSize === "A4" && r.isColor && !r.isDuplex);
-            const colD = rules.find((r: any) => r.paperSize === "A4" && r.isColor && r.isDuplex);
-            const leg = rules.find((r: any) => r.paperSize === "Legal");
-
-            setRates({
-              bwSingle: bwS?.perPagePrice ?? 2.0,
-              bwDuplex: bwD?.perPagePrice ?? 3.0,
-              colorSingle: colS?.perPagePrice ?? 10.0,
-              colorDuplex: colD?.perPagePrice ?? 18.0,
-              legalBw: leg?.perPagePrice ?? 3.0,
-              minOrder: bwS?.minimumOrder ?? 2.0,
-            });
-          }
+          applyShopPayload(data.shop);
         }
       }
     } catch {}
-  };
+  }, [applyShopPayload]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,6 +145,8 @@ export default function ShopkeeperDashboard() {
         body: JSON.stringify({
           name: shopName,
           upiId: shopUpiId,
+          defaultBwPrinter,
+          defaultColorPrinter,
           pricingRules,
         }),
       });
@@ -142,9 +165,9 @@ export default function ShopkeeperDashboard() {
     }
   };
 
-  const fetchJobs = async () => {
+  const fetchJobs = useCallback(async (idToLoad: string) => {
     try {
-      const res = await fetch(`/api/jobs?shopId=shop_sharma_001`);
+      const res = await fetch(`/api/jobs?shopId=${encodeURIComponent(idToLoad)}`);
       if (res.ok) {
         const data = await res.json();
         setJobs(data.jobs || []);
@@ -154,17 +177,55 @@ export default function ShopkeeperDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchJobs();
-    fetchShopData();
-    const interval = setInterval(() => {
-      fetchJobs();
-      fetchShopData();
-    }, 3000);
-    return () => clearInterval(interval);
-  }, []);
+    let mounted = true;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    async function initDashboard() {
+      try {
+        const res = await fetch("/api/auth/me");
+        if (!res.ok) {
+          router.replace("/login");
+          return;
+        }
+        const data = await res.json();
+        if (!data.authenticated || !data.shop) {
+          router.replace("/login");
+          return;
+        }
+
+        if (!mounted) return;
+        applyShopPayload(data.shop);
+        setCheckingAuth(false);
+
+        const activeShopId = data.shop.id;
+        const activeSlug = data.shop.slug;
+        await fetchJobs(activeShopId);
+
+        interval = setInterval(() => {
+          fetchJobs(activeShopId);
+          fetchShopData(activeSlug);
+        }, 3000);
+      } catch {
+        router.replace("/login");
+      }
+    }
+
+    initDashboard();
+
+    return () => {
+      mounted = false;
+      if (interval) clearInterval(interval);
+    };
+  }, [router, applyShopPayload, fetchJobs, fetchShopData]);
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
+  };
 
   const handleApprove = async (jobId: string) => {
     setApprovingId(jobId);
@@ -173,7 +234,7 @@ export default function ShopkeeperDashboard() {
         method: "POST",
       });
       if (res.ok) {
-        await fetchJobs();
+        await fetchJobs(shopId);
       }
     } catch (err) {
       console.error("Approval failed:", err);
@@ -187,6 +248,15 @@ export default function ShopkeeperDashboard() {
     setCopiedToken(true);
     setTimeout(() => setCopiedToken(false), 2000);
   };
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#fff9ec] flex flex-col items-center justify-center p-4 text-slate-600">
+        <RefreshCw className="w-8 h-8 text-[#ff2e63] animate-spin mb-3" />
+        <p className="text-sm font-bold text-[#111114]">Verifying shop session...</p>
+      </div>
+    );
+  }
 
   const pendingCount = jobs.filter((j) => j.printStatus === "AWAITING_PAYMENT").length;
   const printedJobs = jobs.filter((j) => j.printStatus === "PRINTED" || j.paymentStatus === "PAID");
@@ -203,9 +273,9 @@ export default function ShopkeeperDashboard() {
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shadow-md">
               <Printer className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="font-black text-white text-base">PrintFlow</div>
-              <div className="text-[10px] text-slate-400 font-bold">Sharma Cyber Cafe</div>
+              <div className="text-[10px] text-slate-400 font-bold truncate">{shopName}</div>
             </div>
           </div>
 
@@ -309,6 +379,14 @@ export default function ShopkeeperDashboard() {
             {copiedToken ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
             <span>{copiedToken ? "Token Copied!" : "Copy Pairing Token"}</span>
           </button>
+
+          <button
+            onClick={handleLogout}
+            className="w-full py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-[10px] font-bold flex items-center justify-center gap-1 transition border border-red-500/20"
+          >
+            <LogOut className="w-3 h-3" />
+            <span>Logout ({ownerName.split(" ")[0]})</span>
+          </button>
         </div>
       </aside>
 
@@ -317,10 +395,13 @@ export default function ShopkeeperDashboard() {
         {/* Top Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#ece3d2] rounded-2xl p-4 shadow-sm">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-black text-[#111114]">
-                Sharma Cyber Cafe &amp; Xerox
+                {shopName}
               </h1>
+              <span className="px-2.5 py-0.5 rounded-full bg-slate-900 text-[#ffd22e] text-[10px] font-mono font-black">
+                Shop ID: {shopId}
+              </span>
               <span className="px-2.5 py-0.5 rounded-full bg-[#10b981]/15 text-[#047857] border border-[#10b981]/30 text-xs font-black">
                 Counter Code: {counterCode}
               </span>
@@ -369,7 +450,7 @@ export default function ShopkeeperDashboard() {
               <span>Print Standee QR</span>
             </button>
             <button
-              onClick={fetchJobs}
+              onClick={() => fetchJobs(shopId)}
               className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
               title="Refresh Queue"
             >
@@ -642,6 +723,59 @@ export default function ShopkeeperDashboard() {
               </div>
             </div>
 
+            {/* Default Printer Selection (QR Se Print Auto-Routing) */}
+            <div className="p-4 rounded-2xl bg-[#fff9ec] border border-[#ece3d2] space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Printer className="w-4 h-4 text-[#ff2e63]" />
+                  <h3 className="text-sm font-black text-[#111114]">
+                    Default Physical Printers (Auto-Routing)
+                  </h3>
+                </div>
+                <span className="text-[10px] font-bold text-slate-500">
+                  {printers.length} synced from PC
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Default Black &amp; White Printer
+                  </label>
+                  <select
+                    value={defaultBwPrinter}
+                    onChange={(e) => setDefaultBwPrinter(e.target.value)}
+                    className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                  >
+                    <option value="">Auto-detect Laser / Brother</option>
+                    {printers.map((p) => (
+                      <option key={`bw_${p.id}`} value={p.name}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Default Colour Printer
+                  </label>
+                  <select
+                    value={defaultColorPrinter}
+                    onChange={(e) => setDefaultColorPrinter(e.target.value)}
+                    className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                  >
+                    <option value="">Auto-detect InkTank / Colour</option>
+                    {printers.map((p) => (
+                      <option key={`col_${p.id}`} value={p.name}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
             {/* Pricing Matrix */}
             <div>
               <div className="flex items-center gap-2 mb-3">
@@ -783,7 +917,7 @@ export default function ShopkeeperDashboard() {
             </div>
 
             <h3 className="text-xl font-black text-[#111114]">
-              Sharma Cyber Cafe &amp; Xerox
+              {shopName}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Scan with your Phone Camera or Google Lens
@@ -904,15 +1038,15 @@ export default function ShopkeeperDashboard() {
                 <div className="flex-1">
                   <div className="font-bold text-sm text-white">Download PrintFlow Agent</div>
                   <div className="text-xs text-slate-400 mt-0.5">
-                    Pre-configured for Sharma Cyber Cafe with your security token embedded.
+                    Pre-configured for {shopName} with Shop ID ({shopId}) &amp; security token embedded.
                   </div>
                   <a
-                    href="/api/agent/download"
-                    download="PrintFlow-Agent-v2.zip"
+                    href={`/api/agent/download?shopId=${encodeURIComponent(shopId)}`}
+                    download={`PrintFlow-Agent-${shopSlug}.zip`}
                     className="inline-flex items-center gap-2 mt-2.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 text-white font-black text-xs shadow-md transition"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Download PrintFlow-Agent-v2.zip (6.6 MB)</span>
+                    <span>Download PrintFlow-Agent-{shopSlug}.zip</span>
                   </a>
                 </div>
               </div>

@@ -8,23 +8,26 @@ export async function GET(request: NextRequest) {
     const token =
       authHeader?.replace("Bearer ", "").trim() ||
       searchParams.get("token") ||
-      request.headers.get("x-agent-token");
+      request.headers.get("x-agent-token") ||
+      "";
 
-    // Default development token matching Sharma Cyber Cafe
-    const validTokens = ["agent_sharma_cyber_live_token_99x", "demo_token_123"];
-
-    if (!token || !validTokens.includes(token)) {
+    const shop = await JobStore.getShopByToken(token);
+    if (!shop) {
       return NextResponse.json(
-        { error: "Unauthorized. Invalid agent pairing token." },
+        { error: "Unauthorized. Invalid agent pairing token or Shop ID." },
         { status: 401 }
       );
     }
 
-    // Get jobs that are in QUEUED state (ready for physical printer)
-    const pendingJobs = await JobStore.getPendingAgentJobs("shop_sharma_001");
+    // Get jobs that are in QUEUED state for this specific shop
+    const pendingJobs = await JobStore.getPendingAgentJobs(shop.id);
 
     return NextResponse.json({
       success: true,
+      shopId: shop.id,
+      shopName: shop.name,
+      defaultBwPrinter: shop.defaultBwPrinter || "",
+      defaultColorPrinter: shop.defaultColorPrinter || "",
       pendingCount: pendingJobs.length,
       jobs: pendingJobs,
     });

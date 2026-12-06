@@ -309,6 +309,34 @@ function CustomerPrintPortalContent({
     );
   }
 
+  if (!shop) {
+    return (
+      <div className="min-h-screen bg-[#fffdf8] flex flex-col items-center justify-center p-6 text-center">
+        <div className="max-w-sm bg-white border-2 border-[#ece3d2] rounded-3xl p-6 shadow-xl space-y-3">
+          <AlertCircle className="w-10 h-10 text-[#ff2e63] mx-auto" />
+          <h1 className="text-xl font-black text-[#111114]">Print Shop Not Found</h1>
+          <p className="text-xs text-slate-500">
+            Ye QR link valid nahi hai ya shop abhi active nahi hui hai. Apni dukaan register karne ke liye neeche click karein.
+          </p>
+          <div className="pt-2 flex flex-col gap-2">
+            <Link
+              href="/signup"
+              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow"
+            >
+              Register Your Print Shop →
+            </Link>
+            <Link
+              href="/print/sharma-cyber-cafe"
+              className="w-full py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
+            >
+              Try Demo Shop (Sharma Cyber Cafe)
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#fffdf8] text-[#111114] flex flex-col items-center justify-start p-2 sm:p-6 selection:bg-[#ffd22e]">
       {/* Smartphone Simulation Container */}

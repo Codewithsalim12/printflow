@@ -181,17 +181,17 @@ export default function HomePage() {
           {/* Action CTAs */}
           <div className="flex items-center gap-2">
             <Link
-              href="/dashboard"
+              href="/login"
               className="text-xs font-bold px-3 py-2 rounded-xl bg-white text-[#111114] border border-[#111114] hover:bg-[#111114] hover:text-white transition shadow-sm"
             >
               Shop Login
             </Link>
-            <button
-              onClick={() => setShowDemoModal(true)}
+            <Link
+              href="/signup"
               className="text-xs font-black px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff6b35] text-white shadow-md shadow-[#ff2e63]/30 hover:opacity-95 transition flex items-center gap-1.5"
             >
-              <span>🎯 Free Demo</span>
-            </button>
+              <span>🚀 Register Shop</span>
+            </Link>
           </div>
         </div>
       </header>
@@ -936,7 +936,8 @@ export default function HomePage() {
           </div>
           <div>© 2026 PrintFlow. All rights reserved. Zero Commission Print Platform.</div>
           <div className="flex gap-4">
-            <Link href="/dashboard" className="hover:text-white transition">Shop Admin</Link>
+            <Link href="/login" className="hover:text-white transition">Shop Login</Link>
+            <Link href="/signup" className="hover:text-white transition">Register Shop</Link>
             <Link href="/print/sharma-cyber-cafe" className="hover:text-white transition">Customer Scan</Link>
           </div>
         </div>

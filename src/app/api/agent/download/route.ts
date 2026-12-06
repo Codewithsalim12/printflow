@@ -1,34 +1,106 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { execSync } from "child_process";
+import { getSessionFromRequest } from "@/lib/auth";
+import { JobStore } from "@/lib/store";
 
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
+  let stagingDir: string | null = null;
+  let tempZipPath: string | null = null;
+
   try {
-    const downloadsDir = path.resolve(process.cwd(), "public/downloads");
-    const zipPath = path.resolve(downloadsDir, "printflow-agent.zip");
+    const session = getSessionFromRequest(request);
 
-    // Auto-generate if missing
-    if (!fs.existsSync(zipPath)) {
+    let shop = null;
+    if (session?.shopId) {
+      shop = await JobStore.getShopById(session.shopId);
+    }
+
+    const downloadsDir = path.resolve(process.cwd(), "public/downloads");
+    const defaultZipPath = path.resolve(downloadsDir, "printflow-agent.zip");
+
+    // Personalized bundle when a shopkeeper is logged in or shopId is specified
+    if (shop) {
+      const agentSrcDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "agent");
+      const uniqueSuffix = `${shop.slug}_${Date.now()}`;
+      stagingDir = path.join(/*turbopackIgnore: true*/ os.tmpdir(), `printflow_agent_${uniqueSuffix}`);
+      tempZipPath = path.join(/*turbopackIgnore: true*/ os.tmpdir(), `printflow_agent_${uniqueSuffix}.zip`);
+
+      fs.mkdirSync(stagingDir, { recursive: true });
+      const items = [
+        "printflow-agent.mjs",
+        "start-agent.bat",
+        "install-autostart.bat",
+        "uninstall-autostart.bat",
+        "run-silent.vbs",
+      ];
+
+      for (const item of items) {
+        const src = path.join(/*turbopackIgnore: true*/ agentSrcDir, item);
+        if (fs.existsSync(src)) {
+          fs.copyFileSync(src, path.join(/*turbopackIgnore: true*/ stagingDir, item));
+        }
+      }
+
+      const binSrc = path.join(/*turbopackIgnore: true*/ agentSrcDir, "bin");
+      if (fs.existsSync(binSrc)) {
+        fs.cpSync(binSrc, path.join(/*turbopackIgnore: true*/ stagingDir, "bin"), { recursive: true });
+      }
+
+      const apiUrl =
+        process.env.NEXT_PUBLIC_APP_URL ||
+        request.nextUrl.origin ||
+        "http://localhost:3000";
+
+      const personalizedConfig = {
+        apiUrl,
+        agentToken: shop.apiToken,
+        shopId: shop.id,
+        shopName: shop.name,
+      };
+      fs.writeFileSync(
+        path.join(/*turbopackIgnore: true*/ stagingDir, "config.json"),
+        JSON.stringify(personalizedConfig, null, 2),
+        "utf-8"
+      );
+
+      execSync(
+        `powershell -NoProfile -Command "Compress-Archive -Path '${stagingDir}\\*' -DestinationPath '${tempZipPath}' -Force"`,
+        { stdio: "ignore" }
+      );
+
+      const fileBuffer = fs.readFileSync(tempZipPath);
+      const safeSlug = shop.slug.replace(/[^a-z0-9-]/gi, "-");
+
+      return new NextResponse(new Uint8Array(fileBuffer), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="PrintFlow-Agent-${safeSlug}.zip"`,
+          "Content-Length": fileBuffer.length.toString(),
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    // Fallback default zip if unauthenticated
+    if (!fs.existsSync(defaultZipPath)) {
       if (!fs.existsSync(downloadsDir)) {
         fs.mkdirSync(downloadsDir, { recursive: true });
       }
-      try {
-        execSync(
-          'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\*\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
-          { stdio: "ignore" }
-        );
-      } catch (err) {
-        console.error("Auto zip archive failed:", err);
-      }
+      execSync(
+        'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\*\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
+        { stdio: "ignore" }
+      );
     }
 
-    if (!fs.existsSync(zipPath)) {
+    if (!fs.existsSync(defaultZipPath)) {
       return NextResponse.json({ error: "Agent package not ready" }, { status: 404 });
     }
 
-    const fileBuffer = fs.readFileSync(zipPath);
-
+    const fileBuffer = fs.readFileSync(defaultZipPath);
     return new NextResponse(new Uint8Array(fileBuffer), {
       status: 200,
       headers: {
@@ -40,5 +112,16 @@ export async function GET(_request: NextRequest) {
   } catch (error) {
     console.error("Agent download error:", error);
     return NextResponse.json({ error: "Download failed" }, { status: 500 });
+  } finally {
+    if (stagingDir && fs.existsSync(stagingDir)) {
+      try {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+      } catch {}
+    }
+    if (tempZipPath && fs.existsSync(tempZipPath)) {
+      try {
+        fs.unlinkSync(tempZipPath);
+      } catch {}
+    }
   }
 }

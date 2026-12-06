@@ -143,7 +143,10 @@ async function discoverAndSyncPrinters() {
     });
 
     if (syncRes.ok) {
-      console.log("☁️  Printers synced successfully with shopkeeper dashboard.");
+      const syncData = await syncRes.json().catch(() => ({}));
+      if (syncData.defaultBwPrinter) defaultBwPrinter = syncData.defaultBwPrinter;
+      if (syncData.defaultColorPrinter) defaultColorPrinter = syncData.defaultColorPrinter;
+      console.log(`☁️  Printers synced successfully with ${syncData.shopName || "shopkeeper dashboard"}.`);
     }
   } catch (err) {
     console.error("❌ Printer discovery error:", err.message);
@@ -338,6 +341,8 @@ async function pollQueue() {
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
+      if (data.defaultBwPrinter) defaultBwPrinter = data.defaultBwPrinter;
+      if (data.defaultColorPrinter) defaultColorPrinter = data.defaultColorPrinter;
       if (data.jobs && data.jobs.length > 0) {
         for (const job of data.jobs) {
           await processJob(job);

@@ -291,15 +291,18 @@ export default function ShopkeeperDashboard() {
     );
   }
 
-  const pendingCount = jobs.filter((j) => j.printStatus === "AWAITING_PAYMENT").length;
-  const printedJobs = jobs.filter((j) => j.printStatus === "PRINTED" || j.paymentStatus === "PAID");
-  const todayRevenue = printedJobs.reduce((sum, j) => sum + j.totalAmount, 0);
-  const totalPagesPrinted = printedJobs.reduce((sum, j) => sum + j.totalPages * j.copies, 0);
-
-  // Reports Filtering & Analytics
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const sevenDaysAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+
+  const pendingCount = jobs.filter((j) => j.printStatus === "AWAITING_PAYMENT").length;
+  const todaysPaidJobs = jobs.filter(
+    (j) =>
+      (j.printStatus === "PRINTED" || j.paymentStatus === "PAID") &&
+      new Date(j.createdAt).getTime() >= startOfToday
+  );
+  const todayRevenue = todaysPaidJobs.reduce((sum, j) => sum + j.totalAmount, 0);
+  const totalPagesPrinted = todaysPaidJobs.reduce((sum, j) => sum + j.totalPages * j.copies, 0);
 
   const filteredReportJobs = jobs.filter((j) => {
     const t = new Date(j.createdAt).getTime();
@@ -340,10 +343,15 @@ export default function ShopkeeperDashboard() {
       "PaymentStatus",
       "PrintStatus",
     ];
+    const sanitizeCsvCell = (val: string) => {
+      const escaped = val.replace(/"/g, '""');
+      const formulaSafe = /^[=+\-@]/.test(escaped) ? `'${escaped}` : escaped;
+      return `"${formulaSafe}"`;
+    };
     const rows = filteredReportJobs.map((j) => [
       j.id,
       new Date(j.createdAt).toLocaleString("en-IN").replace(/,/g, ""),
-      `"${j.originalFileName.replace(/"/g, '""')}"`,
+      sanitizeCsvCell(j.originalFileName),
       j.totalPages,
       j.copies,
       j.isColor ? "Colour" : "B&W",

@@ -46,7 +46,9 @@ function signR2Request(
   contentType?: string
 ): { endpoint: string; headers: Record<string, string> } {
   const host = `${cfg.accountId}.r2.cloudflarestorage.com`;
-  const canonicalUri = `/${cfg.bucketName}/${encodeURIComponent(key).replace(/%2F/g, "/")}`;
+  const strictEncode = (s: string) =>
+    encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const canonicalUri = `/${cfg.bucketName}/${strictEncode(key).replace(/%2F/g, "/")}`;
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);

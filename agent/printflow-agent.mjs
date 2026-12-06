@@ -13,9 +13,8 @@ import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirnameResolved = path.dirname(__filename);
-const BASE_DIR = path.basename(process.execPath).toLowerCase() === "printflow-agent.exe"
-  ? path.dirname(process.execPath)
-  : __dirnameResolved;
+const isSeaBinary = !process.argv[1] || !/\.(m?js|cjs)$/i.test(process.argv[1]);
+const BASE_DIR = isSeaBinary ? path.dirname(process.execPath) : __dirnameResolved;
 
 // Load local config.json if present (generated automatically for shopkeeper)
 let localConfig = {};

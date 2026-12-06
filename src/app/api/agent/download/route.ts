@@ -18,10 +18,11 @@ export async function GET(request: NextRequest) {
       shop = await JobStore.getShopById(session.shopId);
     }
 
+    const includeExe = request.nextUrl.searchParams.get("mode") === "exe";
     const downloadsDir = path.resolve(process.cwd(), "public/downloads");
     const defaultZipPath = path.resolve(downloadsDir, "printflow-agent.zip");
 
-    // Personalized bundle when a shopkeeper is logged in or shopId is specified
+    // Personalized bundle when a shopkeeper is logged in
     if (shop) {
       const agentSrcDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "agent");
       const uniqueSuffix = `${shop.slug}_${Date.now()}`;
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
         "install-autostart.bat",
         "uninstall-autostart.bat",
         "run-silent.vbs",
-        "PrintFlow-Agent.exe",
+        ...(includeExe ? ["PrintFlow-Agent.exe"] : []),
       ];
 
       for (const item of items) {
@@ -92,7 +93,7 @@ export async function GET(request: NextRequest) {
         fs.mkdirSync(downloadsDir, { recursive: true });
       }
       execSync(
-        'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\*\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
+        'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\printflow-agent.mjs\',\'agent\\start-agent.bat\',\'agent\\install-autostart.bat\',\'agent\\uninstall-autostart.bat\',\'agent\\run-silent.vbs\',\'agent\\config.json\',\'agent\\bin\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
         { stdio: "ignore" }
       );
     }

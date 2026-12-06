@@ -577,6 +577,8 @@ export class JobStore {
             printStatus: jobData.printStatus,
             customerPhone: jobData.customerPhone,
             customerName: jobData.customerName,
+            isEncrypted: Boolean(jobData.pdfPassword),
+            pdfPassword: jobData.pdfPassword || null,
           },
         });
       } catch {
@@ -616,6 +618,7 @@ export class JobStore {
             printStatus: dbJob.printStatus,
             customerPhone: dbJob.customerPhone || undefined,
             customerName: dbJob.customerName || undefined,
+            pdfPassword: dbJob.pdfPassword || undefined,
             createdAt: dbJob.createdAt.toISOString(),
           };
         }
@@ -647,6 +650,9 @@ export class JobStore {
           data: {
             printStatus,
             ...(paymentStatus ? { paymentStatus } : {}),
+            ...(printStatus === "PRINTED"
+              ? { pdfPassword: null, printedAt: new Date(), fileDeletedAt: new Date() }
+              : {}),
           },
         });
         if (!job) {
@@ -670,6 +676,7 @@ export class JobStore {
             printStatus: dbUpdated.printStatus,
             customerPhone: dbUpdated.customerPhone || undefined,
             customerName: dbUpdated.customerName || undefined,
+            pdfPassword: dbUpdated.pdfPassword || undefined,
             createdAt: dbUpdated.createdAt.toISOString(),
           };
         }
@@ -706,6 +713,7 @@ export class JobStore {
           printStatus: j.printStatus,
           customerPhone: j.customerPhone || undefined,
           customerName: j.customerName || undefined,
+          pdfPassword: j.pdfPassword || undefined,
           createdAt: j.createdAt.toISOString(),
         }));
       } catch {}

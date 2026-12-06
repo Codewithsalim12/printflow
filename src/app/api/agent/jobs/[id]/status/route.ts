@@ -7,9 +7,22 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authHeader = request.headers.get("authorization");
+    const { searchParams } = new URL(request.url);
+    const token =
+      authHeader?.replace("Bearer ", "").trim() ||
+      searchParams.get("token") ||
+      request.headers.get("x-agent-token") ||
+      "";
+
+    const shop = await JobStore.getShopByToken(token);
+    if (!shop) {
+      return NextResponse.json({ error: "Unauthorized agent token." }, { status: 401 });
+    }
+
     const { id } = await params;
     const body = await request.json();
-    const { status, failureReason } = body;
+    const { status } = body;
 
     const validStatuses = ["QUEUED", "PRINTING", "PRINTED", "FAILED"];
     if (!status || !validStatuses.includes(status)) {
@@ -19,6 +32,10 @@ export async function POST(
     const job = await JobStore.getJob(id);
     if (!job) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+
+    if (job.shopId !== shop.id) {
+      return NextResponse.json({ error: "Forbidden: job does not belong to this shop agent." }, { status: 403 });
     }
 
     const updatedJob = await JobStore.updateJobStatus(id, status);

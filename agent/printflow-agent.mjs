@@ -181,7 +181,10 @@ async function updateJobStatus(jobId, status, failureReason = null) {
   try {
     const res = await fetch(`${CONFIG.apiUrl}/api/agent/jobs/${jobId}/status`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CONFIG.agentToken}`,
+      },
       body: JSON.stringify({ status, failureReason }),
     });
     return res.ok;

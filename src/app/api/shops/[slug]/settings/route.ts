@@ -40,7 +40,10 @@ export async function POST(
   try {
     const { slug } = await params;
     const session = getSessionFromRequest(request);
-    if (session && session.shopSlug !== slug) {
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
+    }
+    if (session.shopSlug !== slug) {
       return NextResponse.json({ error: "Forbidden for this shop" }, { status: 403 });
     }
 
@@ -54,6 +57,10 @@ export async function POST(
       defaultColorPrinter,
       pricingRules,
     });
+
+    if (!updated) {
+      return NextResponse.json({ error: "Shop not found" }, { status: 404 });
+    }
 
     return NextResponse.json({
       success: true,

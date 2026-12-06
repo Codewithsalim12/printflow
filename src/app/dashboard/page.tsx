@@ -81,18 +81,21 @@ export default function ShopkeeperDashboard() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState(false);
 
-  const applyShopPayload = useCallback((shop: any) => {
+  const applyShopPayload = useCallback((shop: any, syncFormFields = true) => {
     if (!shop) return;
     if (shop.id) setShopId(shop.id);
     if (shop.slug) setShopSlug(shop.slug);
     if (shop.apiToken) setAgentToken(shop.apiToken);
     if (shop.counterCode) setCounterCode(shop.counterCode);
     if (shop.ownerName) setOwnerName(shop.ownerName);
+    if (shop.printers) setPrinters(shop.printers);
+
+    if (!syncFormFields) return;
+
     if (shop.name) setShopName(shop.name);
     if (shop.upiId !== undefined) setShopUpiId(shop.upiId);
     if (shop.defaultBwPrinter !== undefined) setDefaultBwPrinter(shop.defaultBwPrinter);
     if (shop.defaultColorPrinter !== undefined) setDefaultColorPrinter(shop.defaultColorPrinter);
-    if (shop.printers) setPrinters(shop.printers);
 
     if (shop.pricingRules && Array.isArray(shop.pricingRules)) {
       const rules = shop.pricingRules;
@@ -113,13 +116,13 @@ export default function ShopkeeperDashboard() {
     }
   }, []);
 
-  const fetchShopData = useCallback(async (slugToLoad: string) => {
+  const fetchShopData = useCallback(async (slugToLoad: string, syncFormFields = false) => {
     try {
       const res = await fetch(`/api/shops/${slugToLoad}`);
       if (res.ok) {
         const data = await res.json();
         if (data.shop) {
-          applyShopPayload(data.shop);
+          applyShopPayload(data.shop, syncFormFields);
         }
       }
     } catch {}
@@ -206,7 +209,7 @@ export default function ShopkeeperDashboard() {
 
         interval = setInterval(() => {
           fetchJobs(activeShopId);
-          fetchShopData(activeSlug);
+          fetchShopData(activeSlug, false);
         }, 3000);
       } catch {
         router.replace("/login");

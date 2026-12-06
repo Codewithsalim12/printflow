@@ -13,7 +13,8 @@ export async function GET(
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ job });
+    const { pdfPassword: _pw, ...safeJob } = job;
+    return NextResponse.json({ job: safeJob });
   } catch (error) {
     console.error("Error fetching job:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

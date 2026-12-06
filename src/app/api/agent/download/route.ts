@@ -71,7 +71,7 @@ export async function GET(request: NextRequest) {
         { stdio: "ignore" }
       );
 
-      const fileBuffer = fs.readFileSync(tempZipPath);
+      const fileBuffer = fs.readFileSync(/*turbopackIgnore: true*/ tempZipPath);
       const safeSlug = shop.slug.replace(/[^a-z0-9-]/gi, "-");
 
       return new NextResponse(new Uint8Array(fileBuffer), {
@@ -113,14 +113,14 @@ export async function GET(request: NextRequest) {
     console.error("Agent download error:", error);
     return NextResponse.json({ error: "Download failed" }, { status: 500 });
   } finally {
-    if (stagingDir && fs.existsSync(stagingDir)) {
+    if (stagingDir) {
       try {
-        fs.rmSync(stagingDir, { recursive: true, force: true });
+        fs.rmSync(/*turbopackIgnore: true*/ stagingDir, { recursive: true, force: true });
       } catch {}
     }
-    if (tempZipPath && fs.existsSync(tempZipPath)) {
+    if (tempZipPath) {
       try {
-        fs.unlinkSync(tempZipPath);
+        fs.rmSync(/*turbopackIgnore: true*/ tempZipPath, { force: true });
       } catch {}
     }
   }

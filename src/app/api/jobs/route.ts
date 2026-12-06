@@ -95,9 +95,10 @@ export async function POST(request: NextRequest) {
       ...(pdfPassword ? { pdfPassword } : {}),
     });
 
+    const { pdfPassword: _pw, ...safeJob } = job;
     return NextResponse.json({
       success: true,
-      job,
+      job: safeJob,
       message:
         paymentMethod === "PAY_AT_COUNTER"
           ? "Job sent! Please show your Token Code at the counter to print."
@@ -115,7 +116,8 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const shopId = session?.shopId || searchParams.get("shopId") || "shop_sharma_001";
     const jobs = await JobStore.getAllJobsForShop(shopId);
-    return NextResponse.json({ jobs });
+    const safeJobs = jobs.map(({ pdfPassword: _pw, ...rest }) => rest);
+    return NextResponse.json({ jobs: safeJobs });
   } catch (error) {
     console.error("Error fetching jobs:", error);
     return NextResponse.json({ error: "Failed to list jobs" }, { status: 500 });

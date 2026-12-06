@@ -272,7 +272,7 @@ export class JobStore {
     if (!shouldUseMockDb()) {
       try {
         const dbShop = await prisma.shop.findFirst({
-          where: { OR: [{ apiToken: token }, { id: token }] },
+          where: { apiToken: token },
           include: { pricingRules: true, printers: true },
         });
         if (dbShop) return mapDbShop(dbShop);
@@ -280,7 +280,7 @@ export class JobStore {
     }
 
     for (const shop of memoryShops.values()) {
-      if (shop.apiToken === token || shop.id === token) {
+      if (shop.apiToken === token) {
         return shop;
       }
     }
@@ -382,18 +382,16 @@ export class JobStore {
           pricingRules: {
             create: newShop.pricingRules,
           },
-        },
-      });
-
-      await prisma.user.create({
-        data: {
-          id: userId,
-          shopId,
-          name: newUser.name,
-          email: emailNormalized,
-          phone: newUser.phone,
-          passwordHash,
-          role: "OWNER",
+          users: {
+            create: {
+              id: userId,
+              name: newUser.name,
+              email: emailNormalized,
+              phone: newUser.phone,
+              passwordHash,
+              role: "OWNER",
+            },
+          },
         },
       });
     }
@@ -573,6 +571,9 @@ export class JobStore {
     if (job) {
       job.printStatus = printStatus;
       if (paymentStatus) job.paymentStatus = paymentStatus;
+      if (printStatus === "PRINTED") {
+        delete job.pdfPassword;
+      }
       memoryJobs.set(id, job);
     }
 
@@ -668,7 +669,7 @@ export class JobStore {
         break;
       }
     }
-    if (!targetShop) targetShop = FALLBACK_SHARMA_SHOP;
+    if (!targetShop) return;
 
     targetShop.printers = printers.map((p, idx) => ({
       id: `p_${idx + 1}`,
@@ -708,7 +709,8 @@ export class JobStore {
       }[];
     }
   ): Promise<DemoShopData | null> {
-    const targetShop = (await this.getShop(slug)) || FALLBACK_SHARMA_SHOP;
+    const targetShop = await this.getShop(slug);
+    if (!targetShop) return null;
 
     if (settings.name) targetShop.name = settings.name;
     if (settings.upiId !== undefined) targetShop.upiId = settings.upiId;

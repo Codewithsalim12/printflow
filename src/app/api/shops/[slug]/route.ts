@@ -15,6 +15,9 @@ export async function GET(
 
     const publicShop: Partial<typeof shop> = { ...shop };
     delete publicShop.apiToken;
+    delete publicShop.razorpayKeyId;
+    delete publicShop.razorpayKeySecretMasked;
+    delete publicShop.hasWebhookSecret;
     return NextResponse.json({ shop: publicShop });
   } catch (error) {
     console.error("Error fetching shop:", error);

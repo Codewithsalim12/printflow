@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { JobStore } from "@/lib/store";
-import { attachSessionCookie } from "@/lib/auth";
+import {
+  attachSessionCookie,
+  checkLoginRateLimit,
+  recordLoginFailure,
+  clearLoginFailures,
+} from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,13 +20,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const clientIp =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const rateKey = `${clientIp}:${loginId.toLowerCase()}`;
+    const rateCheck = checkLoginRateLimit(rateKey);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many failed login attempts. Try again in ${Math.ceil(
+            rateCheck.retryAfterSeconds / 60
+          )} minute(s).`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateCheck.retryAfterSeconds) },
+        }
+      );
+    }
+
     const result = await JobStore.authenticateShopkeeper(loginId, password);
     if (!result) {
+      recordLoginFailure(rateKey);
       return NextResponse.json(
         { error: "Invalid Email / Shop ID or password." },
         { status: 401 }
       );
     }
+
+    clearLoginFailures(rateKey);
 
     const { user, shop } = result;
     const response = NextResponse.json({

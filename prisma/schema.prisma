@@ -18,9 +18,19 @@ model Shop {
   status       String        @default("ACTIVE") // ACTIVE, SUSPENDED, TRIAL
   plan         String        @default("FREE_TRIAL") // FREE_TRIAL, BASIC, STANDARD, PRO, LIFETIME
   apiToken     String        @unique @default(cuid()) // Secret agent pairing token
-  counterCode  String?       @default("1234") // Optional 4-digit counter verification code
-  qrCodeUrl    String?
-  createdAt    DateTime      @default(now())
+  counterCode   String?       @default("1234") // Optional 4-digit counter verification code
+  qrCodeUrl     String?
+  upiId         String?
+  isOpen        Boolean       @default(true)
+  inkStatus     String        @default("READY") // READY, LOW_INK, PAPER_OUT
+  noticeMessage            String?
+  logoUrl                  String?
+  razorpayKeyId            String?
+  razorpayKeySecretEnc     String?
+  razorpayWebhookSecretEnc String?
+  referredByCode           String?
+  couponUsed               String?
+  createdAt                DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
   users         User[]
@@ -138,13 +148,37 @@ model JobLog {
 }
 
 model Subscription {
-  id        String   @id @default(cuid())
-  shopId    String
-  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  plan      String   // BASIC, STANDARD, PRO, LIFETIME
-  startsAt  DateTime @default(now())
+  id                String   @id @default(cuid())
+  shopId            String
+  shop              Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  plan              String   // FREE_TRIAL, BASIC, STANDARD, PRO, LIFETIME
+  startsAt          DateTime @default(now())
+  expiresAt         DateTime
+  status            String   @default("ACTIVE") // ACTIVE, PENDING_PAYMENT, EXPIRED, CANCELLED
+  amount            Float
+  couponCode        String?
+  razorpayPaymentId String?
+  createdAt         DateTime @default(now())
+}
+
+model Lead {
+  id           String   @id @default(cuid())
+  type         String   // DEMO_REQUEST, BUSINESS_INQUIRY, CONTACT_MESSAGE
+  name         String
+  phone        String
+  email        String?
+  shopName     String?
+  printerBrand String?
+  message      String?
+  createdAt    DateTime @default(now())
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  email     String
+  otpCode   String
   expiresAt DateTime
-  status    String   @default("ACTIVE") // ACTIVE, EXPIRED, CANCELLED
-  amount    Float
-  createdAt DateTime @default(now())
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
 }

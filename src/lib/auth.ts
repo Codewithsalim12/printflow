@@ -108,3 +108,88 @@ export function clearSessionCookie(response: NextResponse): void {
     maxAge: 0,
   });
 }
+
+function getEncryptionKey(): Buffer {
+  return crypto.createHash("sha256").update(getAuthSecret()).digest();
+}
+
+export function encryptSecret(plaintext: string): string {
+  const trimmed = plaintext.trim();
+  if (!trimmed) return "";
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(trimmed, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+export function decryptSecret(ciphertext: string | null | undefined): string {
+  if (!ciphertext) return "";
+  try {
+    const parts = ciphertext.split(":");
+    if (parts.length !== 3) return "";
+    const [ivHex, tagHex, dataHex] = parts;
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      getEncryptionKey(),
+      Buffer.from(ivHex, "hex")
+    );
+    decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, "hex")),
+      decipher.final(),
+    ]);
+    return decrypted.toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+export function maskSecret(value: string | null | undefined): string {
+  if (!value) return "";
+  if (value.length <= 6) return "••••••";
+  return `••••••••${value.slice(-4)}`;
+}
+
+// Simple sliding-window login attempt limiter
+interface AttemptBucket {
+  count: number;
+  resetAt: number;
+}
+
+const globalForLimiter = globalThis as unknown as {
+  __printflowLoginAttempts?: Map<string, AttemptBucket>;
+};
+const loginAttempts = (globalForLimiter.__printflowLoginAttempts ??= new Map<string, AttemptBucket>());
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+
+export function checkLoginRateLimit(key: string): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const bucket = loginAttempts.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+  if (bucket.count >= MAX_LOGIN_ATTEMPTS) {
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+    };
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+export function recordLoginFailure(key: string): void {
+  const now = Date.now();
+  const bucket = loginAttempts.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  } else {
+    bucket.count += 1;
+    loginAttempts.set(key, bucket);
+  }
+}
+
+export function clearLoginFailures(key: string): void {
+  loginAttempts.delete(key);
+}

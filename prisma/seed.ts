@@ -37,6 +37,7 @@ async function main() {
       apiToken: "agent_sharma_cyber_live_token_99x",
       counterCode: "7890",
       qrCodeUrl: "/api/qr/sharma-cyber-cafe",
+      upiId: "sharma.cyber@upi",
     },
   });
 

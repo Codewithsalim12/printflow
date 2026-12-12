@@ -1,27 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { JobStore } from "@/lib/store";
 import { attachSessionCookie } from "@/lib/auth";
+import { notifyShopWelcome } from "@/lib/notifications";
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INDIAN_PHONE_REGEX = /^[6-9]\d{9}$/;
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { shopName, ownerName, email, phone, city, address, password, plan, upiId } = body;
-
-    if (!shopName || !ownerName || !email || !phone || !password) {
-      return NextResponse.json(
-        { error: "Please fill in Shop Name, Owner Name, Email, Mobile, and Password." },
-        { status: 400 }
-      );
-    }
-
-    if (String(password).length < 6) {
-      return NextResponse.json(
-        { error: "Password must be at least 6 characters long." },
-        { status: 400 }
-      );
-    }
-
-    const { shop, user } = await JobStore.registerShopAndOwner({
+    const {
       shopName,
       ownerName,
       email,
@@ -31,11 +19,107 @@ export async function POST(request: NextRequest) {
       password,
       plan,
       upiId,
+      initialBwRate,
+      initialColorRate,
+      couponCode,
+      referralCode,
+    } = body;
+
+    const cleanShopName = String(shopName || "").trim();
+    const cleanOwnerName = String(ownerName || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const cleanPhone = String(phone || "").replace(/\D/g, "");
+    const cleanCity = city ? String(city).trim() : undefined;
+    const cleanAddress = address ? String(address).trim() : undefined;
+    const cleanUpiId = upiId ? String(upiId).trim() : undefined;
+    const cleanCouponCode = couponCode ? String(couponCode).trim().toUpperCase() : undefined;
+    const cleanReferralCode = referralCode ? String(referralCode).trim().toUpperCase() : undefined;
+    const passwordStr = typeof password === "string" ? password : "";
+
+    if (!cleanShopName || !cleanOwnerName || !cleanEmail || !cleanPhone || !passwordStr) {
+      return NextResponse.json(
+        { error: "Please fill in Shop Name, Owner Name, Email, Mobile, and Password." },
+        { status: 400 }
+      );
+    }
+
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return NextResponse.json(
+        { error: "Please enter a valid email address." },
+        { status: 400 }
+      );
+    }
+
+    if (!INDIAN_PHONE_REGEX.test(cleanPhone)) {
+      return NextResponse.json(
+        { error: "Please enter a valid 10-digit Indian mobile number." },
+        { status: 400 }
+      );
+    }
+
+    if (passwordStr.trim().length < 6) {
+      return NextResponse.json(
+        { error: "Password must be at least 6 characters long." },
+        { status: 400 }
+      );
+    }
+
+    let bwNum: number | undefined;
+    if (initialBwRate !== undefined && initialBwRate !== null && String(initialBwRate).trim() !== "") {
+      bwNum = Number(initialBwRate);
+      if (!Number.isFinite(bwNum) || bwNum <= 0) {
+        return NextResponse.json(
+          { error: "B&W print rate must be a positive number greater than 0." },
+          { status: 400 }
+        );
+      }
+    }
+
+    let colorNum: number | undefined;
+    if (initialColorRate !== undefined && initialColorRate !== null && String(initialColorRate).trim() !== "") {
+      colorNum = Number(initialColorRate);
+      if (!Number.isFinite(colorNum) || colorNum <= 0) {
+        return NextResponse.json(
+          { error: "Colour print rate must be a positive number greater than 0." },
+          { status: 400 }
+        );
+      }
+    }
+
+    const { shop, user, requiresPayment, checkoutAmount } = await JobStore.registerShopAndOwner({
+      shopName: cleanShopName,
+      ownerName: cleanOwnerName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      city: cleanCity,
+      address: cleanAddress,
+      password: passwordStr,
+      plan,
+      upiId: cleanUpiId,
+      initialBwRate: bwNum,
+      initialColorRate: colorNum,
+      couponCode: cleanCouponCode,
+      referralCode: cleanReferralCode,
+    });
+
+    void notifyShopWelcome({
+      email: user.email,
+      ownerName: user.name,
+      shopName: shop.name,
+      shopId: shop.id,
+      slug: shop.slug,
+      counterCode: shop.counterCode,
+      plan: shop.plan || plan || "FREE_TRIAL",
+      requiresPayment,
     });
 
     const response = NextResponse.json({
       success: true,
-      message: "Shop registered successfully!",
+      message: requiresPayment
+        ? "Shop account created! Complete plan payment to activate."
+        : "Shop registered and activated successfully!",
+      requiresPayment,
+      checkoutAmount,
       user: {
         id: user.id,
         name: user.name,

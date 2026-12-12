@@ -1,6 +1,14 @@
 // Store abstraction: uses In-Memory Mock Store for development or Prisma when database is active
 import { prisma } from "@/lib/db";
-import { hashPassword, verifyPassword } from "@/lib/auth";
+import {
+  hashPassword,
+  verifyPassword,
+  encryptSecret,
+  decryptSecret,
+  maskSecret,
+} from "@/lib/auth";
+import { StorageService } from "@/lib/storage";
+import { calculatePlanCheckoutAmount, PLAN_META } from "@/lib/plans";
 
 export interface DemoShopData {
   id: string;
@@ -17,6 +25,16 @@ export interface DemoShopData {
   counterCode: string;
   apiToken: string;
   upiId?: string;
+  isOpen?: boolean;
+  inkStatus?: string;
+  noticeMessage?: string;
+  logoUrl?: string;
+  razorpayKeyId?: string;
+  razorpayKeySecretMasked?: string;
+  hasRazorpayKeys?: boolean;
+  hasWebhookSecret?: boolean;
+  couponUsed?: string;
+  referredByCode?: string;
   defaultBwPrinter?: string;
   defaultColorPrinter?: string;
   pricingRules: {
@@ -66,8 +84,12 @@ export interface InMemoryJob {
   customerPhone?: string;
   customerName?: string;
   pdfPassword?: string;
+  failureReason?: string;
+  fileDeletedAt?: string;
   createdAt: string;
 }
+
+const UNPAID_EXPIRY_MS = 10 * 60 * 1000;
 
 const DEFAULT_PRICING_RULES = [
   { paperSize: "A4", isColor: false, isDuplex: false, perPagePrice: 2.0, minimumOrder: 2.0 },
@@ -76,6 +98,10 @@ const DEFAULT_PRICING_RULES = [
   { paperSize: "A4", isColor: true, isDuplex: true, perPagePrice: 18.0, minimumOrder: 18.0 },
   { paperSize: "Legal", isColor: false, isDuplex: false, perPagePrice: 3.0, minimumOrder: 3.0 },
   { paperSize: "Legal", isColor: false, isDuplex: true, perPagePrice: 5.0, minimumOrder: 5.0 },
+  { paperSize: "A3", isColor: false, isDuplex: false, perPagePrice: 5.0, minimumOrder: 5.0 },
+  { paperSize: "A3", isColor: true, isDuplex: false, perPagePrice: 20.0, minimumOrder: 20.0 },
+  { paperSize: "4x6", isColor: false, isDuplex: false, perPagePrice: 15.0, minimumOrder: 2.0 },
+  { paperSize: "4x6", isColor: true, isDuplex: false, perPagePrice: 15.0, minimumOrder: 2.0 },
 ];
 
 // Default Demo Shop (Sharma Cyber Cafe)
@@ -93,6 +119,10 @@ export const FALLBACK_SHARMA_SHOP: DemoShopData = {
   counterCode: "7890",
   apiToken: "agent_sharma_cyber_live_token_99x",
   upiId: "sharma.cyber@upi",
+  isOpen: true,
+  inkStatus: "READY",
+  noticeMessage: "",
+  logoUrl: "",
   defaultBwPrinter: "",
   defaultColorPrinter: "",
   printers: [
@@ -115,11 +145,45 @@ export const FALLBACK_SHARMA_SHOP: DemoShopData = {
 };
 
 // Share in-memory stores on globalThis so Next.js dev server workers stay synchronized
+interface ShopGatewaySecrets {
+  razorpayKeyId?: string;
+  razorpayKeySecretEnc?: string;
+  razorpayWebhookSecretEnc?: string;
+}
+
+interface MemoryResetToken {
+  userId: string;
+  email: string;
+  otpCode: string;
+  expiresAt: number;
+  usedAt?: number;
+}
+
+interface MemoryLead {
+  id: string;
+  type: string;
+  name: string;
+  phone: string;
+  email?: string;
+  shopName?: string;
+  printerBrand?: string;
+  message?: string;
+  createdAt: string;
+}
+
 const globalForStore = globalThis as unknown as {
   __printflowJobs?: Map<string, InMemoryJob>;
   __printflowShops?: Map<string, DemoShopData>;
   __printflowUsers?: Map<string, InMemoryUser>;
+  __printflowShopSecrets?: Map<string, ShopGatewaySecrets>;
+  __printflowResetTokens?: Map<string, MemoryResetToken>;
+  __printflowLeads?: MemoryLead[];
+  __printflowLastCleanupAt?: number;
 };
+
+const memoryShopSecrets = (globalForStore.__printflowShopSecrets ??= new Map<string, ShopGatewaySecrets>());
+const memoryResetTokens = (globalForStore.__printflowResetTokens ??= new Map<string, MemoryResetToken>());
+const memoryLeads = (globalForStore.__printflowLeads ??= []);
 
 const memoryJobs = (globalForStore.__printflowJobs ??= new Map<string, InMemoryJob>());
 const memoryShops = (globalForStore.__printflowShops ??= new Map<string, DemoShopData>([
@@ -158,15 +222,10 @@ function slugifyShopName(name: string): string {
   return base || `shop-${Date.now().toString().slice(-4)}`;
 }
 
-const PLAN_META: Record<string, { days: number; amount: number }> = {
-  FREE_TRIAL: { days: 2, amount: 0 },
-  BASIC: { days: 30, amount: 49 },
-  STANDARD: { days: 180, amount: 249 },
-  PRO: { days: 365, amount: 499 },
-  LIFETIME: { days: 36500, amount: 1499 },
-};
-
 export function isShopSubscriptionActive(shop: DemoShopData): { active: boolean; reason?: string } {
+  if (shop.status === "PENDING_PAYMENT") {
+    return { active: false, reason: "Shop plan activation payment is pending. Please complete setup payment." };
+  }
   if (shop.status && shop.status !== "ACTIVE") {
     return { active: false, reason: `Shop account is currently ${shop.status.toLowerCase()}.` };
   }
@@ -191,6 +250,16 @@ function mapDbShop(dbShop: {
   plan: string;
   counterCode: string | null;
   apiToken: string;
+  upiId?: string | null;
+  isOpen?: boolean;
+  inkStatus?: string;
+  noticeMessage?: string | null;
+  logoUrl?: string | null;
+  razorpayKeyId?: string | null;
+  razorpayKeySecretEnc?: string | null;
+  razorpayWebhookSecretEnc?: string | null;
+  referredByCode?: string | null;
+  couponUsed?: string | null;
   subscriptions?: {
     plan: string;
     expiresAt: Date;
@@ -216,6 +285,7 @@ function mapDbShop(dbShop: {
   const bwPrinter = dbShop.printers.find((p) => p.isDefaultBw)?.name || "";
   const colorPrinter = dbShop.printers.find((p) => p.isDefaultColor)?.name || "";
   const latestSub = dbShop.subscriptions?.[0];
+  const hasRazorpayKeys = Boolean(dbShop.razorpayKeyId && dbShop.razorpayKeySecretEnc);
   return {
     id: dbShop.id,
     slug: dbShop.slug,
@@ -229,6 +299,19 @@ function mapDbShop(dbShop: {
     subscriptionExpiresAt: latestSub ? latestSub.expiresAt.toISOString() : undefined,
     counterCode: dbShop.counterCode || "1234",
     apiToken: dbShop.apiToken,
+    upiId: dbShop.upiId || (dbShop.slug === "sharma-cyber-cafe" ? "sharma.cyber@upi" : undefined),
+    isOpen: dbShop.isOpen ?? true,
+    inkStatus: dbShop.inkStatus || "READY",
+    noticeMessage: dbShop.noticeMessage || "",
+    logoUrl: dbShop.logoUrl || "",
+    razorpayKeyId: dbShop.razorpayKeyId || undefined,
+    razorpayKeySecretMasked: dbShop.razorpayKeySecretEnc
+      ? maskSecret(decryptSecret(dbShop.razorpayKeySecretEnc))
+      : undefined,
+    hasRazorpayKeys,
+    hasWebhookSecret: Boolean(dbShop.razorpayWebhookSecretEnc),
+    couponUsed: dbShop.couponUsed || undefined,
+    referredByCode: dbShop.referredByCode || undefined,
     defaultBwPrinter: bwPrinter,
     defaultColorPrinter: colorPrinter,
     printers: dbShop.printers.map((p) => ({
@@ -338,7 +421,11 @@ export class JobStore {
     password: string;
     plan?: string;
     upiId?: string;
-  }): Promise<{ shop: DemoShopData; user: InMemoryUser }> {
+    initialBwRate?: number;
+    initialColorRate?: number;
+    couponCode?: string;
+    referralCode?: string;
+  }): Promise<{ shop: DemoShopData; user: InMemoryUser; requiresPayment: boolean; checkoutAmount: number }> {
     const emailNormalized = input.email.trim().toLowerCase();
 
     if (!shouldUseMockDb()) {
@@ -376,9 +463,40 @@ export class JobStore {
     const userId = `user_${Math.random().toString(36).substring(2, 10)}`;
     const passwordHash = hashPassword(input.password);
 
-    const planCode = input.plan || "FREE_TRIAL";
-    const planMeta = PLAN_META[planCode] || PLAN_META.FREE_TRIAL;
-    const expiresAt = new Date(Date.now() + planMeta.days * 24 * 60 * 60 * 1000);
+    const calc = calculatePlanCheckoutAmount(input.plan || "FREE_TRIAL", input.couponCode);
+    const requiresPayment = calc.finalAmount > 0;
+    const initialStatus = requiresPayment ? "PENDING_PAYMENT" : "ACTIVE";
+    const expiresAt = new Date(Date.now() + calc.days * 24 * 60 * 60 * 1000);
+
+    const initialRules = DEFAULT_PRICING_RULES.map((r) => {
+      if (
+        r.paperSize === "A4" &&
+        !r.isColor &&
+        !r.isDuplex &&
+        typeof input.initialBwRate === "number" &&
+        input.initialBwRate > 0
+      ) {
+        return {
+          ...r,
+          perPagePrice: input.initialBwRate,
+          minimumOrder: Math.min(r.minimumOrder, input.initialBwRate),
+        };
+      }
+      if (
+        r.paperSize === "A4" &&
+        r.isColor &&
+        !r.isDuplex &&
+        typeof input.initialColorRate === "number" &&
+        input.initialColorRate > 0
+      ) {
+        return {
+          ...r,
+          perPagePrice: input.initialColorRate,
+          minimumOrder: Math.min(r.minimumOrder, input.initialColorRate),
+        };
+      }
+      return { ...r };
+    });
 
     const newShop: DemoShopData = {
       id: shopId,
@@ -389,16 +507,22 @@ export class JobStore {
       phone: input.phone.trim(),
       address: input.address?.trim() || `${input.city?.trim() || "Main Market"}`,
       city: input.city?.trim() || "",
-      status: "ACTIVE",
-      plan: planCode,
+      status: initialStatus,
+      plan: calc.planId,
       subscriptionExpiresAt: expiresAt.toISOString(),
       counterCode,
       apiToken,
       upiId: input.upiId?.trim() || "",
+      isOpen: true,
+      inkStatus: "READY",
+      noticeMessage: "",
+      logoUrl: "",
+      couponUsed: calc.couponApplied || undefined,
+      referredByCode: input.referralCode?.trim().toUpperCase() || undefined,
       defaultBwPrinter: "",
       defaultColorPrinter: "",
       printers: [],
-      pricingRules: DEFAULT_PRICING_RULES.map((r) => ({ ...r })),
+      pricingRules: initialRules,
     };
 
     const newUser: InMemoryUser = {
@@ -421,19 +545,25 @@ export class JobStore {
           email: emailNormalized,
           phone: newShop.phone,
           address: newShop.address,
-          status: "ACTIVE",
-          plan: planCode,
+          status: initialStatus,
+          plan: calc.planId,
           apiToken,
           counterCode,
+          upiId: newShop.upiId || null,
+          isOpen: true,
+          inkStatus: "READY",
+          couponUsed: calc.couponApplied || null,
+          referredByCode: newShop.referredByCode || null,
           pricingRules: {
-            create: newShop.pricingRules,
+            create: initialRules,
           },
           subscriptions: {
             create: {
-              plan: planCode,
+              plan: calc.planId,
               expiresAt,
-              status: "ACTIVE",
-              amount: planMeta.amount,
+              status: initialStatus,
+              amount: calc.finalAmount,
+              couponCode: calc.couponApplied || null,
             },
           },
           users: {
@@ -453,7 +583,111 @@ export class JobStore {
     memoryShops.set(slug, newShop);
     memoryUsers.set(emailNormalized, newUser);
 
-    return { shop: newShop, user: newUser };
+    return {
+      shop: newShop,
+      user: newUser,
+      requiresPayment,
+      checkoutAmount: calc.finalAmount,
+    };
+  }
+
+  static async activateShopSubscription(input: {
+    shopId: string;
+    plan: string;
+    amount: number;
+    couponCode?: string | null;
+    razorpayPaymentId: string;
+  }): Promise<DemoShopData | null> {
+    const planMeta = PLAN_META[input.plan] || PLAN_META.BASIC;
+    const currentShop = await this.getShopById(input.shopId);
+    const existingExpiryMs =
+      currentShop?.status === "ACTIVE" && currentShop?.subscriptionExpiresAt
+        ? new Date(currentShop.subscriptionExpiresAt).getTime()
+        : 0;
+    const baseTimeMs =
+      !Number.isNaN(existingExpiryMs) && existingExpiryMs > Date.now() && currentShop?.plan !== "FREE_TRIAL"
+        ? existingExpiryMs
+        : Date.now();
+    const expiresAt = new Date(baseTimeMs + planMeta.days * 24 * 60 * 60 * 1000);
+
+    for (const s of memoryShops.values()) {
+      if (s.id === input.shopId) {
+        s.status = "ACTIVE";
+        s.plan = input.plan;
+        s.subscriptionExpiresAt = expiresAt.toISOString();
+        if (input.couponCode) s.couponUsed = input.couponCode;
+        memoryShops.set(s.slug, s);
+      }
+    }
+
+    if (!shouldUseMockDb()) {
+      try {
+        await prisma.shop.update({
+          where: { id: input.shopId },
+          data: {
+            status: "ACTIVE",
+            plan: input.plan,
+            ...(input.couponCode ? { couponUsed: input.couponCode } : {}),
+          },
+        });
+        await prisma.subscription.create({
+          data: {
+            shopId: input.shopId,
+            plan: input.plan,
+            expiresAt,
+            status: "ACTIVE",
+            amount: input.amount,
+            couponCode: input.couponCode || null,
+            razorpayPaymentId: input.razorpayPaymentId,
+          },
+        });
+      } catch (err) {
+        console.warn("DB subscription activation error:", err);
+      }
+    }
+
+    return this.getShopById(input.shopId);
+  }
+
+  static async getShopGatewayCredentials(
+    shopId: string
+  ): Promise<{ keyId: string; keySecret: string; webhookSecret: string } | null> {
+    if (!shouldUseMockDb()) {
+      try {
+        const dbShop = await prisma.shop.findUnique({
+          where: { id: shopId },
+          select: {
+            razorpayKeyId: true,
+            razorpayKeySecretEnc: true,
+            razorpayWebhookSecretEnc: true,
+          },
+        });
+        if (dbShop?.razorpayKeyId && dbShop.razorpayKeySecretEnc) {
+          const keySecret = decryptSecret(dbShop.razorpayKeySecretEnc);
+          if (keySecret) {
+            return {
+              keyId: dbShop.razorpayKeyId,
+              keySecret,
+              webhookSecret: decryptSecret(dbShop.razorpayWebhookSecretEnc),
+            };
+          }
+        }
+      } catch {}
+    }
+
+    const mem = memoryShopSecrets.get(shopId);
+    if (mem?.razorpayKeyId && mem.razorpayKeySecretEnc) {
+      const keySecret = decryptSecret(mem.razorpayKeySecretEnc);
+      if (keySecret) {
+        return {
+          keyId: mem.razorpayKeyId,
+          keySecret,
+          webhookSecret: decryptSecret(mem.razorpayWebhookSecretEnc),
+        };
+      }
+    }
+
+    return null;
   }
 
   static async authenticateShopkeeper(
@@ -589,43 +823,206 @@ export class JobStore {
     return newJob;
   }
 
-  static async getJob(id: string): Promise<InMemoryJob | null> {
-    if (memoryJobs.has(id)) {
-      return memoryJobs.get(id)!;
+  private static mapDbJob(dbJob: {
+    id: string;
+    shopId: string;
+    originalFileName: string;
+    fileKey: string;
+    fileUrl: string | null;
+    fileType: string;
+    fileSizeBytes: number;
+    totalPages: number;
+    pageRange: string | null;
+    copies: number;
+    paperSize: string;
+    isColor: boolean;
+    isDuplex: boolean;
+    totalAmount: number;
+    paymentMethod: string;
+    paymentStatus: string;
+    printStatus: string;
+    customerPhone: string | null;
+    customerName: string | null;
+    pdfPassword: string | null;
+    failureReason: string | null;
+    fileDeletedAt: Date | null;
+    createdAt: Date;
+  }): InMemoryJob {
+    return {
+      id: dbJob.id,
+      shopId: dbJob.shopId,
+      originalFileName: dbJob.originalFileName,
+      fileKey: dbJob.fileKey,
+      fileUrl: dbJob.fileUrl || "",
+      fileType: dbJob.fileType,
+      fileSizeBytes: dbJob.fileSizeBytes,
+      totalPages: dbJob.totalPages,
+      pageRange: dbJob.pageRange || "all",
+      copies: dbJob.copies,
+      paperSize: dbJob.paperSize,
+      isColor: dbJob.isColor,
+      isDuplex: dbJob.isDuplex,
+      totalAmount: dbJob.totalAmount,
+      paymentMethod: dbJob.paymentMethod,
+      paymentStatus: dbJob.paymentStatus,
+      printStatus: dbJob.printStatus,
+      customerPhone: dbJob.customerPhone || undefined,
+      customerName: dbJob.customerName || undefined,
+      pdfPassword: dbJob.pdfPassword || undefined,
+      failureReason: dbJob.failureReason || undefined,
+      fileDeletedAt: dbJob.fileDeletedAt ? dbJob.fileDeletedAt.toISOString() : undefined,
+      createdAt: dbJob.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * Automatically purges unpaid jobs older than maxAgeMs (default 10 minutes)
+   * from temporary storage and marks them CANCELLED for DPDP compliance.
+   */
+  static async cleanupExpiredJobs(force = false, maxAgeMs = UNPAID_EXPIRY_MS): Promise<number> {
+    const now = Date.now();
+    if (
+      !force &&
+      globalForStore.__printflowLastCleanupAt &&
+      now - globalForStore.__printflowLastCleanupAt < 30_000
+    ) {
+      return 0;
     }
+    globalForStore.__printflowLastCleanupAt = now;
+
+    const cutoffMs = now - maxAgeMs;
+    const cutoffDate = new Date(cutoffMs);
+    let cleaned = 0;
+
+    for (const [id, memJob] of memoryJobs.entries()) {
+      if (
+        memJob.printStatus === "AWAITING_PAYMENT" &&
+        new Date(memJob.createdAt).getTime() < cutoffMs
+      ) {
+        if (memJob.fileKey) {
+          await StorageService.deleteFile(memJob.fileKey).catch(() => {});
+        }
+        memJob.printStatus = "CANCELLED";
+        memJob.failureReason = "Auto-deleted after 10 min unpaid timeout";
+        memJob.fileDeletedAt = new Date().toISOString();
+        delete memJob.pdfPassword;
+        memoryJobs.set(id, memJob);
+        cleaned += 1;
+      }
+    }
+
+    if (!shouldUseMockDb()) {
+      try {
+        const expiredDbJobs = await prisma.printJob.findMany({
+          where: {
+            printStatus: "AWAITING_PAYMENT",
+            createdAt: { lt: cutoffDate },
+          },
+          select: { id: true, fileKey: true },
+        });
+        for (const row of expiredDbJobs) {
+          if (row.fileKey) {
+            await StorageService.deleteFile(row.fileKey).catch(() => {});
+          }
+          await prisma.printJob.update({
+            where: { id: row.id },
+            data: {
+              printStatus: "CANCELLED",
+              failureReason: "Auto-deleted after 10 min unpaid timeout",
+              fileDeletedAt: new Date(),
+              pdfPassword: null,
+            },
+          });
+          cleaned += 1;
+        }
+      } catch {}
+    }
+
+    return cleaned;
+  }
+
+  static async cancelJob(
+    id: string,
+    reason = "Cancelled by customer"
+  ): Promise<{ ok: boolean; job?: InMemoryJob; error?: string }> {
+    const existing = await this.getJob(id);
+    if (!existing) {
+      return { ok: false, error: "Print job not found" };
+    }
+    if (!["AWAITING_PAYMENT", "QUEUED", "UPLOADED"].includes(existing.printStatus)) {
+      return {
+        ok: false,
+        error: `Cannot cancel job once it is ${existing.printStatus.toLowerCase()}.`,
+      };
+    }
+
+    if (existing.fileKey) {
+      await StorageService.deleteFile(existing.fileKey).catch(() => {});
+    }
+
+    const deletedAtIso = new Date().toISOString();
+    const memJob = memoryJobs.get(id);
+    if (memJob) {
+      memJob.printStatus = "CANCELLED";
+      memJob.failureReason = reason;
+      memJob.fileDeletedAt = deletedAtIso;
+      delete memJob.pdfPassword;
+      memoryJobs.set(id, memJob);
+    }
+
+    let finalJob: InMemoryJob = {
+      ...existing,
+      printStatus: "CANCELLED",
+      failureReason: reason,
+      fileDeletedAt: deletedAtIso,
+    };
+    delete finalJob.pdfPassword;
+
+    if (!shouldUseMockDb()) {
+      try {
+        const dbUpdated = await prisma.printJob.update({
+          where: { id },
+          data: {
+            printStatus: "CANCELLED",
+            failureReason: reason,
+            fileDeletedAt: new Date(),
+            pdfPassword: null,
+          },
+        });
+        finalJob = this.mapDbJob(dbUpdated);
+        delete finalJob.pdfPassword;
+      } catch {}
+    }
+
+    return { ok: true, job: finalJob };
+  }
+
+  static async getJob(id: string): Promise<InMemoryJob | null> {
+    let job: InMemoryJob | null = null;
 
     if (!shouldUseMockDb()) {
       try {
         const dbJob = await prisma.printJob.findUnique({ where: { id } });
         if (dbJob) {
-          return {
-            id: dbJob.id,
-            shopId: dbJob.shopId,
-            originalFileName: dbJob.originalFileName,
-            fileKey: dbJob.fileKey,
-            fileUrl: dbJob.fileUrl || "",
-            fileType: dbJob.fileType,
-            fileSizeBytes: dbJob.fileSizeBytes,
-            totalPages: dbJob.totalPages,
-            pageRange: dbJob.pageRange || "all",
-            copies: dbJob.copies,
-            paperSize: dbJob.paperSize,
-            isColor: dbJob.isColor,
-            isDuplex: dbJob.isDuplex,
-            totalAmount: dbJob.totalAmount,
-            paymentMethod: dbJob.paymentMethod,
-            paymentStatus: dbJob.paymentStatus,
-            printStatus: dbJob.printStatus,
-            customerPhone: dbJob.customerPhone || undefined,
-            customerName: dbJob.customerName || undefined,
-            pdfPassword: dbJob.pdfPassword || undefined,
-            createdAt: dbJob.createdAt.toISOString(),
-          };
+          job = this.mapDbJob(dbJob);
         }
       } catch {}
     }
 
-    return null;
+    if (!job) {
+      job = memoryJobs.get(id) || null;
+    }
+
+    if (
+      job &&
+      job.printStatus === "AWAITING_PAYMENT" &&
+      Date.now() - new Date(job.createdAt).getTime() > UNPAID_EXPIRY_MS
+    ) {
+      const expired = await this.cancelJob(id, "Auto-deleted after 10 min unpaid timeout");
+      return expired.job || job;
+    }
+
+    return job;
   }
 
   static async updateJobStatus(
@@ -637,7 +1034,8 @@ export class JobStore {
     if (job) {
       job.printStatus = printStatus;
       if (paymentStatus) job.paymentStatus = paymentStatus;
-      if (printStatus === "PRINTED") {
+      if (printStatus === "PRINTED" || printStatus === "CANCELLED") {
+        job.fileDeletedAt = new Date().toISOString();
         delete job.pdfPassword;
       }
       memoryJobs.set(id, job);
@@ -652,33 +1050,13 @@ export class JobStore {
             ...(paymentStatus ? { paymentStatus } : {}),
             ...(printStatus === "PRINTED"
               ? { pdfPassword: null, printedAt: new Date(), fileDeletedAt: new Date() }
+              : printStatus === "CANCELLED"
+              ? { pdfPassword: null, fileDeletedAt: new Date() }
               : {}),
           },
         });
         if (!job) {
-          return {
-            id: dbUpdated.id,
-            shopId: dbUpdated.shopId,
-            originalFileName: dbUpdated.originalFileName,
-            fileKey: dbUpdated.fileKey,
-            fileUrl: dbUpdated.fileUrl || "",
-            fileType: dbUpdated.fileType,
-            fileSizeBytes: dbUpdated.fileSizeBytes,
-            totalPages: dbUpdated.totalPages,
-            pageRange: dbUpdated.pageRange || "all",
-            copies: dbUpdated.copies,
-            paperSize: dbUpdated.paperSize,
-            isColor: dbUpdated.isColor,
-            isDuplex: dbUpdated.isDuplex,
-            totalAmount: dbUpdated.totalAmount,
-            paymentMethod: dbUpdated.paymentMethod,
-            paymentStatus: dbUpdated.paymentStatus,
-            printStatus: dbUpdated.printStatus,
-            customerPhone: dbUpdated.customerPhone || undefined,
-            customerName: dbUpdated.customerName || undefined,
-            pdfPassword: dbUpdated.pdfPassword || undefined,
-            createdAt: dbUpdated.createdAt.toISOString(),
-          };
+          return this.mapDbJob(dbUpdated);
         }
       } catch {}
     }
@@ -687,35 +1065,15 @@ export class JobStore {
   }
 
   static async getAllJobsForShop(shopId: string): Promise<InMemoryJob[]> {
+    await this.cleanupExpiredJobs();
+
     if (!shouldUseMockDb()) {
       try {
         const dbJobs = await prisma.printJob.findMany({
           where: { shopId },
           orderBy: { createdAt: "desc" },
         });
-        return dbJobs.map((j) => ({
-          id: j.id,
-          shopId: j.shopId,
-          originalFileName: j.originalFileName,
-          fileKey: j.fileKey,
-          fileUrl: j.fileUrl || "",
-          fileType: j.fileType,
-          fileSizeBytes: j.fileSizeBytes,
-          totalPages: j.totalPages,
-          pageRange: j.pageRange || "all",
-          copies: j.copies,
-          paperSize: j.paperSize,
-          isColor: j.isColor,
-          isDuplex: j.isDuplex,
-          totalAmount: j.totalAmount,
-          paymentMethod: j.paymentMethod,
-          paymentStatus: j.paymentStatus,
-          printStatus: j.printStatus,
-          customerPhone: j.customerPhone || undefined,
-          customerName: j.customerName || undefined,
-          pdfPassword: j.pdfPassword || undefined,
-          createdAt: j.createdAt.toISOString(),
-        }));
+        return dbJobs.map((j) => this.mapDbJob(j));
       } catch {}
     }
 
@@ -762,6 +1120,47 @@ export class JobStore {
         targetShop.defaultBwPrinter ||
         targetShop.printers[0].name;
     }
+
+    if (!shouldUseMockDb() && printers.length > 0) {
+      const resolvedShopId = targetShop.id;
+      const bwDefault = targetShop.defaultBwPrinter;
+      const colorDefault = targetShop.defaultColorPrinter;
+      void (async () => {
+        try {
+          for (const p of printers) {
+            const isColorGuess =
+              p.isColor ?? /color|epson|deskjet|ink|l3150|l3210|dcp|brother/i.test(p.name);
+            const supportsDuplexGuess =
+              p.supportsDuplex ?? /duplex|brother|hp laserjet.*d/i.test(p.name);
+            const printerId = `printer_${resolvedShopId}_${p.name.replace(/\W+/g, "_")}`;
+
+            await prisma.printer.upsert({
+              where: { id: printerId },
+              update: {
+                status: "ONLINE",
+                lastSeenAt: new Date(),
+                paperSizes: p.paperSizes || ["A4", "Legal"],
+              },
+              create: {
+                id: printerId,
+                shopId: resolvedShopId,
+                name: p.name,
+                systemName: p.name,
+                isColor: isColorGuess,
+                supportsDuplex: supportsDuplexGuess,
+                paperSizes: p.paperSizes || ["A4", "Legal"],
+                isDefaultBw: p.name === bwDefault,
+                isDefaultColor: p.name === colorDefault,
+                status: "ONLINE",
+                lastSeenAt: new Date(),
+              },
+            });
+          }
+        } catch (err) {
+          console.warn("Failed to persist synced printers to DB:", err);
+        }
+      })();
+    }
   }
 
   static async updateShopSettings(
@@ -769,6 +1168,14 @@ export class JobStore {
     settings: {
       name?: string;
       upiId?: string;
+      isOpen?: boolean;
+      inkStatus?: string;
+      noticeMessage?: string;
+      logoUrl?: string;
+      razorpayKeyId?: string;
+      razorpayKeySecret?: string;
+      razorpayWebhookSecret?: string;
+      clearRazorpayKeys?: boolean;
       defaultBwPrinter?: string;
       defaultColorPrinter?: string;
       pricingRules?: {
@@ -783,12 +1190,64 @@ export class JobStore {
     const targetShop = await this.getShop(slug);
     if (!targetShop) return null;
 
-    if (settings.name) targetShop.name = settings.name;
-    if (settings.upiId !== undefined) targetShop.upiId = settings.upiId;
+    if (settings.name !== undefined && settings.name.trim()) targetShop.name = settings.name.trim();
+    if (settings.upiId !== undefined) targetShop.upiId = settings.upiId.trim();
+    if (settings.isOpen !== undefined) targetShop.isOpen = settings.isOpen;
+    if (settings.inkStatus !== undefined) targetShop.inkStatus = settings.inkStatus;
+    if (settings.noticeMessage !== undefined) targetShop.noticeMessage = settings.noticeMessage;
+    if (settings.logoUrl !== undefined) targetShop.logoUrl = settings.logoUrl;
     if (settings.defaultBwPrinter !== undefined) targetShop.defaultBwPrinter = settings.defaultBwPrinter;
     if (settings.defaultColorPrinter !== undefined) targetShop.defaultColorPrinter = settings.defaultColorPrinter;
     if (settings.pricingRules && Array.isArray(settings.pricingRules)) {
       targetShop.pricingRules = settings.pricingRules;
+    }
+
+    const memSecrets = memoryShopSecrets.get(targetShop.id) || {};
+    let newKeyIdPatch: string | null | undefined = undefined;
+    let newSecretEncPatch: string | null | undefined = undefined;
+    let newWebhookEncPatch: string | null | undefined = undefined;
+
+    if (settings.clearRazorpayKeys) {
+      newKeyIdPatch = null;
+      newSecretEncPatch = null;
+      newWebhookEncPatch = null;
+      targetShop.razorpayKeyId = undefined;
+      targetShop.razorpayKeySecretMasked = undefined;
+      targetShop.hasRazorpayKeys = false;
+      targetShop.hasWebhookSecret = false;
+      memoryShopSecrets.delete(targetShop.id);
+    } else {
+      if (settings.razorpayKeyId !== undefined) {
+        const cleanKeyId = settings.razorpayKeyId.trim();
+        newKeyIdPatch = cleanKeyId || null;
+        memSecrets.razorpayKeyId = cleanKeyId || undefined;
+        targetShop.razorpayKeyId = cleanKeyId || undefined;
+      }
+      if (
+        settings.razorpayKeySecret !== undefined &&
+        settings.razorpayKeySecret.trim() &&
+        !settings.razorpayKeySecret.includes("••")
+      ) {
+        const cleanSecret = settings.razorpayKeySecret.trim();
+        const enc = encryptSecret(cleanSecret);
+        newSecretEncPatch = enc;
+        memSecrets.razorpayKeySecretEnc = enc;
+        targetShop.razorpayKeySecretMasked = maskSecret(cleanSecret);
+      }
+      if (
+        settings.razorpayWebhookSecret !== undefined &&
+        settings.razorpayWebhookSecret.trim() &&
+        !settings.razorpayWebhookSecret.includes("••")
+      ) {
+        const cleanWh = settings.razorpayWebhookSecret.trim();
+        newWebhookEncPatch = encryptSecret(cleanWh);
+        memSecrets.razorpayWebhookSecretEnc = newWebhookEncPatch;
+        targetShop.hasWebhookSecret = true;
+      }
+      targetShop.hasRazorpayKeys = Boolean(
+        targetShop.razorpayKeyId && (targetShop.razorpayKeySecretMasked || memSecrets.razorpayKeySecretEnc)
+      );
+      memoryShopSecrets.set(targetShop.id, memSecrets);
     }
 
     memoryShops.set(targetShop.slug, targetShop);
@@ -797,10 +1256,21 @@ export class JobStore {
       try {
         const dbShop = await prisma.shop.findUnique({ where: { slug: targetShop.slug } });
         if (dbShop) {
-          if (settings.name) {
+          const shopPatch: Record<string, unknown> = {};
+          if (settings.name !== undefined && settings.name.trim()) shopPatch.name = settings.name.trim();
+          if (settings.upiId !== undefined) shopPatch.upiId = settings.upiId.trim() || null;
+          if (settings.isOpen !== undefined) shopPatch.isOpen = settings.isOpen;
+          if (settings.inkStatus !== undefined) shopPatch.inkStatus = settings.inkStatus;
+          if (settings.noticeMessage !== undefined) shopPatch.noticeMessage = settings.noticeMessage.trim() || null;
+          if (settings.logoUrl !== undefined) shopPatch.logoUrl = settings.logoUrl || null;
+          if (newKeyIdPatch !== undefined) shopPatch.razorpayKeyId = newKeyIdPatch;
+          if (newSecretEncPatch !== undefined) shopPatch.razorpayKeySecretEnc = newSecretEncPatch;
+          if (newWebhookEncPatch !== undefined) shopPatch.razorpayWebhookSecretEnc = newWebhookEncPatch;
+
+          if (Object.keys(shopPatch).length > 0) {
             await prisma.shop.update({
               where: { id: dbShop.id },
-              data: { name: settings.name },
+              data: shopPatch,
             });
           }
           if (settings.defaultBwPrinter !== undefined || settings.defaultColorPrinter !== undefined) {
@@ -841,5 +1311,253 @@ export class JobStore {
     }
 
     return targetShop;
+  }
+
+  static async changeOwnerPassword(
+    userId: string,
+    email: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const emailNorm = email.trim().toLowerCase();
+
+    if (!shouldUseMockDb()) {
+      try {
+        const dbUser = await prisma.user.findUnique({ where: { id: userId } });
+        if (dbUser) {
+          if (!verifyPassword(currentPassword, dbUser.passwordHash)) {
+            return { ok: false, error: "Current password is incorrect." };
+          }
+          const nextHash = hashPassword(newPassword);
+          await prisma.user.update({
+            where: { id: dbUser.id },
+            data: { passwordHash: nextHash },
+          });
+          const memUser = memoryUsers.get(emailNorm);
+          if (memUser) {
+            memUser.passwordHash = nextHash;
+            memoryUsers.set(emailNorm, memUser);
+          }
+          return { ok: true };
+        }
+      } catch {}
+    }
+
+    const memUser = memoryUsers.get(emailNorm);
+    if (!memUser) {
+      return { ok: false, error: "Account not found." };
+    }
+    if (!verifyPassword(currentPassword, memUser.passwordHash)) {
+      return { ok: false, error: "Current password is incorrect." };
+    }
+    memUser.passwordHash = hashPassword(newPassword);
+    memoryUsers.set(emailNorm, memUser);
+    return { ok: true };
+  }
+
+  static async createPasswordResetOtp(
+    identifier: string
+  ): Promise<{ ok: boolean; email?: string; shopId?: string; otpCode?: string }> {
+    const cleanId = identifier.trim();
+    const emailCandidate = cleanId.toLowerCase();
+    let targetUserId = "";
+    let targetEmail = "";
+    let targetShopId = "";
+
+    if (!shouldUseMockDb()) {
+      try {
+        let userRecord = await prisma.user.findUnique({ where: { email: emailCandidate } });
+        if (!userRecord) {
+          const shopMatch = await prisma.shop.findFirst({
+            where: { OR: [{ id: cleanId }, { slug: emailCandidate }] },
+            include: { users: { take: 1 } },
+          });
+          userRecord = shopMatch?.users[0] || null;
+        }
+        if (userRecord) {
+          targetUserId = userRecord.id;
+          targetEmail = userRecord.email;
+          targetShopId = userRecord.shopId;
+        }
+      } catch {}
+    }
+
+    if (!targetUserId) {
+      let memUser = memoryUsers.get(emailCandidate);
+      if (!memUser) {
+        for (const s of memoryShops.values()) {
+          if (s.id.toLowerCase() === cleanId.toLowerCase() || s.slug === emailCandidate) {
+            for (const u of memoryUsers.values()) {
+              if (u.shopId === s.id) {
+                memUser = u;
+                break;
+              }
+            }
+            break;
+          }
+        }
+      }
+      if (memUser) {
+        targetUserId = memUser.id;
+        targetEmail = memUser.email;
+        targetShopId = memUser.shopId;
+      }
+    }
+
+    if (!targetUserId || !targetEmail) {
+      return { ok: false };
+    }
+
+    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    memoryResetTokens.set(targetEmail.toLowerCase(), {
+      userId: targetUserId,
+      email: targetEmail.toLowerCase(),
+      otpCode,
+      expiresAt: expiresAt.getTime(),
+    });
+
+    if (!shouldUseMockDb()) {
+      try {
+        await prisma.passwordResetToken.updateMany({
+          where: { userId: targetUserId, usedAt: null },
+          data: { usedAt: new Date() },
+        });
+        await prisma.passwordResetToken.create({
+          data: {
+            userId: targetUserId,
+            email: targetEmail.toLowerCase(),
+            otpCode,
+            expiresAt,
+          },
+        });
+      } catch {}
+    }
+
+    return { ok: true, email: targetEmail, shopId: targetShopId, otpCode };
+  }
+
+  static async resetPasswordWithOtp(
+    identifier: string,
+    otpCode: string,
+    newPassword: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanId = identifier.trim();
+    const emailCandidate = cleanId.toLowerCase();
+    const cleanOtp = otpCode.trim();
+    let resolvedEmail = emailCandidate;
+
+    if (!shouldUseMockDb()) {
+      try {
+        const shopMatch = await prisma.shop.findFirst({
+          where: { OR: [{ id: cleanId }, { slug: emailCandidate }] },
+          include: { users: { take: 1 } },
+        });
+        if (shopMatch?.users[0]) {
+          resolvedEmail = shopMatch.users[0].email.toLowerCase();
+        }
+
+        const tokenRow = await prisma.passwordResetToken.findFirst({
+          where: {
+            email: resolvedEmail,
+            otpCode: cleanOtp,
+            usedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+          orderBy: { createdAt: "desc" },
+        });
+
+        if (tokenRow) {
+          const nextHash = hashPassword(newPassword);
+          await prisma.user.update({
+            where: { id: tokenRow.userId },
+            data: { passwordHash: nextHash },
+          });
+          await prisma.passwordResetToken.update({
+            where: { id: tokenRow.id },
+            data: { usedAt: new Date() },
+          });
+          const memUser = memoryUsers.get(resolvedEmail);
+          if (memUser) {
+            memUser.passwordHash = nextHash;
+            memoryUsers.set(resolvedEmail, memUser);
+          }
+          return { ok: true };
+        }
+      } catch {}
+    }
+
+    for (const s of memoryShops.values()) {
+      if (s.id.toLowerCase() === cleanId.toLowerCase() || s.slug === emailCandidate) {
+        if (s.email) resolvedEmail = s.email.toLowerCase();
+        break;
+      }
+    }
+
+    const memToken = memoryResetTokens.get(resolvedEmail);
+    if (
+      !memToken ||
+      memToken.usedAt ||
+      memToken.otpCode !== cleanOtp ||
+      Date.now() > memToken.expiresAt
+    ) {
+      return { ok: false, error: "Invalid or expired reset OTP code." };
+    }
+
+    memToken.usedAt = Date.now();
+    memoryResetTokens.set(resolvedEmail, memToken);
+
+    const memUser = memoryUsers.get(resolvedEmail);
+    if (memUser) {
+      memUser.passwordHash = hashPassword(newPassword);
+      memoryUsers.set(resolvedEmail, memUser);
+    }
+    return { ok: true };
+  }
+
+  static async createLead(input: {
+    type: "DEMO_REQUEST" | "BUSINESS_INQUIRY" | "CONTACT_MESSAGE";
+    name: string;
+    phone: string;
+    email?: string;
+    shopName?: string;
+    printerBrand?: string;
+    message?: string;
+  }): Promise<MemoryLead> {
+    const lead: MemoryLead = {
+      id: `lead_${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
+      type: input.type,
+      name: input.name.trim(),
+      phone: input.phone.trim(),
+      email: input.email?.trim() || undefined,
+      shopName: input.shopName?.trim() || undefined,
+      printerBrand: input.printerBrand?.trim() || undefined,
+      message: input.message?.trim() || undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    memoryLeads.unshift(lead);
+
+    if (!shouldUseMockDb()) {
+      try {
+        await prisma.lead.create({
+          data: {
+            id: lead.id,
+            type: lead.type,
+            name: lead.name,
+            phone: lead.phone,
+            email: lead.email || null,
+            shopName: lead.shopName || null,
+            printerBrand: lead.printerBrand || null,
+            message: lead.message || null,
+          },
+        });
+      } catch (err) {
+        console.warn("Failed to persist lead to DB:", err);
+      }
+    }
+
+    return lead;
   }
 }

@@ -222,6 +222,12 @@ function printSilentlyWithSumatra(pdfPath, printerName, options = {}) {
     } else {
       settingsParts.push("monochrome");
     }
+    if (options.paperSize) {
+      const normalizedPaper = String(options.paperSize).toLowerCase();
+      if (normalizedPaper === "a4" || normalizedPaper === "legal" || normalizedPaper === "a3") {
+        settingsParts.push(`paper=${normalizedPaper}`);
+      }
+    }
     if (options.pageRange && options.pageRange !== "all") {
       settingsParts.push(options.pageRange);
     }
@@ -308,6 +314,7 @@ async function processJob(job) {
     // Step D: Send silent print job to physical Windows Spooler
     await printSilentlyWithSumatra(localFilePath, targetPrinter, {
       copies: job.copies,
+      paperSize: job.paperSize,
       isDuplex: job.isDuplex,
       isColor: job.isColor,
       pageRange: job.pageRange,

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Printer,
   Store,
@@ -17,26 +17,43 @@ import {
   Sparkles,
   CheckCircle2,
   QrCode,
-  IndianRupee
+  IndianRupee,
+  Tag,
+  Gift,
+  Eye,
+  EyeOff,
+  Monitor,
 } from "lucide-react";
+import { PLAN_CATALOG, calculatePlanCheckoutAmount } from "@/lib/plans";
 
-const PLANS = [
-  { id: "FREE_TRIAL", name: "Free Demo", price: "₹0", badge: "24 Hours" },
-  { id: "BASIC", name: "Starter", price: "₹49/mo", badge: "Popular" },
-  { id: "STANDARD", name: "Shop Pro", price: "₹249/6m", badge: "Save 30%" },
-  { id: "LIFETIME", name: "Lifetime", price: "₹1499", badge: "Best Value" },
-];
-
-export default function ShopSignupPage() {
+function ShopSignupContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawPlanParam = (searchParams.get("plan") || "").toUpperCase();
+  const initialPlan = PLAN_CATALOG.some((p) => p.id === rawPlanParam)
+    ? rawPlanParam
+    : "FREE_TRIAL";
+  const initialCoupon = (searchParams.get("coupon") || "").trim().toUpperCase();
+
   const [shopName, setShopName] = useState("");
   const [ownerName, setOwnerName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [city, setCity] = useState("");
+  const [address, setAddress] = useState("");
   const [upiId, setUpiId] = useState("");
+  const [initialBwRate, setInitialBwRate] = useState("2");
+  const [initialColorRate, setInitialColorRate] = useState("10");
   const [password, setPassword] = useState("");
-  const [plan, setPlan] = useState("FREE_TRIAL");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [plan, setPlan] = useState(initialPlan);
+  const [couponInput, setCouponInput] = useState(initialCoupon);
+  const [appliedCoupon, setAppliedCoupon] = useState(initialCoupon);
+  const [referralCode, setReferralCode] = useState("");
+  const [windowsPcConfirmed, setWindowsPcConfirmed] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -48,8 +65,44 @@ export default function ShopSignupPage() {
     counterCode: string;
   } | null>(null);
 
+  const effectiveCoupon = couponInput.trim().toUpperCase();
+  const planCalc = calculatePlanCheckoutAmount(plan, effectiveCoupon);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanPhone = phone.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setError("Please enter a valid 10-digit Indian mobile number.");
+      return;
+    }
+
+    const bwRateNum = Number(initialBwRate);
+    const colorRateNum = Number(initialColorRate);
+    if (!Number.isFinite(bwRateNum) || bwRateNum <= 0 || !Number.isFinite(colorRateNum) || colorRateNum <= 0) {
+      setError("B&W and Colour print rates must be greater than 0.");
+      return;
+    }
+
+    if (password.trim().length < 6) {
+      setError("Password must be at least 6 characters long.");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError("Passwords do not match. Please re-enter.");
+      return;
+    }
+
+    if (!windowsPcConfirmed) {
+      setError("Please confirm that you have a Windows PC/laptop for the PrintFlow Printer Agent.");
+      return;
+    }
+
+    if (!acceptedTerms) {
+      setError("Please accept Terms of Service & Privacy Policy to continue.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     try {
@@ -57,20 +110,34 @@ export default function ShopSignupPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          shopName,
-          ownerName,
-          phone,
-          email,
-          city,
-          upiId,
+          shopName: shopName.trim(),
+          ownerName: ownerName.trim(),
+          phone: cleanPhone,
+          email: email.trim(),
+          city: city.trim(),
+          address: address.trim(),
+          upiId: upiId.trim(),
+          initialBwRate: bwRateNum,
+          initialColorRate: colorRateNum,
           password,
           plan,
+          couponCode: effectiveCoupon,
+          referralCode: referralCode.trim().toUpperCase(),
         }),
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
         setError(data.error || "Could not create shop account.");
+        return;
+      }
+
+      if (data.requiresPayment && data.shop?.id) {
+        const q = new URLSearchParams({
+          plan,
+          ...(effectiveCoupon ? { coupon: effectiveCoupon } : {}),
+        });
+        router.push(`/setup-payment/${encodeURIComponent(data.shop.id)}?${q.toString()}`);
         return;
       }
 
@@ -110,7 +177,7 @@ export default function ShopSignupPage() {
 
       <main className="max-w-2xl w-full mx-auto my-6">
         {createdShop ? (
-          /* Success Onboarding Card */
+          /* Success Onboarding Card (Free Trial / Zero-Cost Activation) */
           <div className="bg-white border-2 border-[#10b981] rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-5">
             <div className="w-16 h-16 rounded-full bg-emerald-50 border-2 border-emerald-500 flex items-center justify-center mx-auto text-emerald-600">
               <CheckCircle2 className="w-9 h-9" />
@@ -178,10 +245,16 @@ export default function ShopSignupPage() {
             <div className="text-center space-y-1.5">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fff2f5] border border-[#fed7e2] text-[#ff2e63] text-[11px] font-black">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>30-SECOND SHOP REGISTRATION</span>
+                <span>
+                  {plan === "FREE_TRIAL"
+                    ? "FREE DEMO ACTIVATION • NO CARD REQUIRED"
+                    : "30-SECOND SHOP REGISTRATION"}
+                </span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-black text-[#111114]">
-                Apni Dukaan Online Laye
+                {plan === "FREE_TRIAL"
+                  ? "Activate Your 2-Day Free Demo Shop"
+                  : "Apni Dukaan Online Laye"}
               </h1>
               <p className="text-xs text-[#64748b]">
                 Apna Shop ID, Counter QR Standee aur Silent Printer Agent turant paayein
@@ -239,10 +312,13 @@ export default function ShopSignupPage() {
                     <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                     <input
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      pattern="[6-9][0-9]{9}"
                       required
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="e.g. 9876543210"
+                      onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="10-digit e.g. 9876543210"
                       className="w-full pl-9 pr-3 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
                     />
                   </div>
@@ -283,6 +359,22 @@ export default function ShopSignupPage() {
 
                 <div>
                   <label className="block text-xs font-black text-[#111114] mb-1">
+                    Shop Address (Optional)
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="e.g. Shop 12, Main Market"
+                      className="w-full pl-9 pr-3 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
                     Shop UPI ID (Optional)
                   </label>
                   <div className="relative">
@@ -296,33 +388,98 @@ export default function ShopSignupPage() {
                     />
                   </div>
                 </div>
+
+                {/* Inline Initial B&W and Colour Print Rates */}
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
+                    B&amp;W Print Rate (₹ / page)
+                  </label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    value={initialBwRate}
+                    onChange={(e) => setInitialBwRate(e.target.value)}
+                    className="w-full px-3.5 py-2 text-xs font-black bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
+                    Colour Print Rate (₹ / page)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={initialColorRate}
+                    onChange={(e) => setInitialColorRate(e.target.value)}
+                    className="w-full px-3.5 py-2 text-xs font-black bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-black text-[#111114] mb-1">
-                  Create Password (min. 6 characters) *
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Choose a strong password"
-                    className="w-full pl-9 pr-3 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
-                  />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
+                    Create Password (min. 6 characters) *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Choose a strong password"
+                      className="w-full pl-9 pr-9 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
+                    Confirm Password *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type={showConfirmPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your password"
+                      className="w-full pl-9 pr-9 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
               {/* Plan Selection */}
               <div>
                 <label className="block text-xs font-black text-[#111114] mb-2">
-                  Select Plan (Like QR Se Print)
+                  Select Plan
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {PLANS.map((p) => (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {PLAN_CATALOG.map((p) => (
                     <button
                       type="button"
                       key={p.id}
@@ -333,13 +490,109 @@ export default function ShopSignupPage() {
                           : "border-[#ece3d2] bg-[#fffdf8] hover:border-slate-300"
                       }`}
                     >
-                      <div className="text-[10px] font-black text-[#ff2e63] uppercase">{p.badge}</div>
+                      <div className="text-[9px] font-black text-[#ff2e63] uppercase truncate">
+                        {p.badge}
+                      </div>
                       <div className="text-xs font-black text-[#111114] mt-0.5">{p.name}</div>
-                      <div className="text-xs font-bold text-slate-600">{p.price}</div>
+                      <div className="text-xs font-bold text-slate-600">{p.priceLabel}</div>
                     </button>
                   ))}
                 </div>
               </div>
+
+              {/* Coupon & Referral */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
+                    Coupon Code (Optional)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        placeholder="e.g. PRINT50"
+                        value={couponInput}
+                        onChange={(e) => {
+                          const val = e.target.value.toUpperCase();
+                          setCouponInput(val);
+                          setAppliedCoupon(val.trim());
+                        }}
+                        className="w-full pl-8 pr-2 py-2 text-xs font-mono font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAppliedCoupon(couponInput.trim().toUpperCase())}
+                      className="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-black shrink-0"
+                    >
+                      {appliedCoupon && planCalc.couponValid ? "Applied ✓" : "Apply"}
+                    </button>
+                  </div>
+                  {planCalc.couponMessage && (
+                    <p
+                      className={`text-[10px] font-bold mt-1 ${
+                        planCalc.couponValid ? "text-emerald-600" : "text-red-500"
+                      }`}
+                    >
+                      {planCalc.couponMessage}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-[#111114] mb-1">
+                    Referral Code (Optional)
+                  </label>
+                  <div className="relative">
+                    <Gift className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      placeholder="e.g. PARTNER123"
+                      value={referralCode}
+                      onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                      className="w-full pl-8 pr-3 py-2 text-xs font-mono font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Windows PC Confirmation */}
+              <label className="flex items-start gap-2.5 text-[11px] text-slate-700 bg-[#fff9ec] border border-[#ece3d2] rounded-xl p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={windowsPcConfirmed}
+                  onChange={(e) => setWindowsPcConfirmed(e.target.checked)}
+                  className="mt-0.5 accent-[#ff2e63]"
+                />
+                <span className="flex items-start gap-1.5">
+                  <Monitor className="w-3.5 h-3.5 text-[#ff2e63] shrink-0 mt-0.5" />
+                  <span>
+                    I confirm I have a <strong>Windows PC / Laptop</strong> connected to my printer (required for the PrintFlow Auto-Print Agent).
+                  </span>
+                </span>
+              </label>
+
+              {/* Terms Checkbox */}
+              <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  className="mt-0.5 accent-[#ff2e63]"
+                />
+                <span>
+                  I agree to PrintFlow{" "}
+                  <Link href="/terms" className="text-[#ff2e63] font-bold hover:underline mx-0.5">
+                    Terms of Service
+                  </Link>{" "}
+                  and{" "}
+                  <Link href="/privacy" className="text-[#ff2e63] font-bold hover:underline mx-0.5">
+                    Privacy Policy
+                  </Link>{" "}
+                  (DPDP Act 2023 compliant).
+                </span>
+              </label>
 
               <button
                 type="submit"
@@ -353,7 +606,11 @@ export default function ShopSignupPage() {
                   </>
                 ) : (
                   <>
-                    <span>Create Shop &amp; Get QR Code</span>
+                    <span>
+                      {planCalc.finalAmount > 0
+                        ? `Continue to Pay ₹${planCalc.finalAmount} & Activate`
+                        : "Create Shop & Get QR Code"}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
@@ -364,8 +621,27 @@ export default function ShopSignupPage() {
       </main>
 
       <footer className="text-center text-[11px] text-slate-400 py-3">
-        PrintFlow SaaS • Instant QR Self-Service Printing Setup
+        PrintFlow SaaS •{" "}
+        <Link href="/setup-guide" className="hover:text-slate-600">Setup Guide</Link> •{" "}
+        <Link href="/privacy" className="hover:text-slate-600">Privacy</Link> •{" "}
+        <Link href="/terms" className="hover:text-slate-600">Terms</Link> •{" "}
+        <Link href="/refund" className="hover:text-slate-600">Refunds</Link> •{" "}
+        <Link href="/contact" className="hover:text-slate-600">Contact</Link>
       </footer>
     </div>
+  );
+}
+
+export default function ShopSignupPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="min-h-screen bg-[#fffdf8] flex items-center justify-center text-xs font-bold text-slate-500">
+          Loading registration...
+        </div>
+      }
+    >
+      <ShopSignupContent />
+    </React.Suspense>
   );
 }

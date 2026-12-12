@@ -21,13 +21,26 @@ import {
   Sliders,
   LogOut,
   BarChart3,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Store,
+  Image as ImageIcon,
+  Megaphone,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  XCircle,
+  Search,
+  Menu,
+  X,
+  AlertCircle,
 } from "lucide-react";
+import { countPagesInRange } from "@/lib/pricing";
 
 interface PrintJob {
   id: string;
   originalFileName: string;
   totalPages: number;
+  pageRange?: string;
   copies: number;
   paperSize: string;
   isColor: boolean;
@@ -62,9 +75,18 @@ interface ShopPayload {
   counterCode?: string;
   ownerName?: string;
   name?: string;
+  status?: string;
   plan?: string;
   subscriptionExpiresAt?: string;
   upiId?: string;
+  isOpen?: boolean;
+  inkStatus?: string;
+  noticeMessage?: string;
+  logoUrl?: string;
+  razorpayKeyId?: string;
+  razorpayKeySecretMasked?: string;
+  hasRazorpayKeys?: boolean;
+  hasWebhookSecret?: boolean;
   defaultBwPrinter?: string;
   defaultColorPrinter?: string;
   printers?: PrinterItem[];
@@ -79,7 +101,16 @@ export default function ShopkeeperDashboard() {
   const [jobs, setJobs] = useState<PrintJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [queueSearch, setQueueSearch] = useState("");
+  const [queueStatusFilter, setQueueStatusFilter] = useState<string>("ALL");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [confirmClearRazorpay, setConfirmClearRazorpay] = useState(false);
   const [showStandee, setShowStandee] = useState(false);
+  const [qrLoading, setQrLoading] = useState(true);
+  const [qrError, setQrError] = useState(false);
+  const [qrRetryKey, setQrRetryKey] = useState(0);
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
   const [printers, setPrinters] = useState<PrinterItem[]>([]);
@@ -95,15 +126,35 @@ export default function ShopkeeperDashboard() {
 
   // Shop Settings State
   const [shopName, setShopName] = useState("Sharma Cyber Cafe & Xerox Center");
-  const [shopUpiId, setShopUpiId] = useState("sharma.cyber@upi");
+  const [shopUpiId, setShopUpiId] = useState("");
+  const [shopIsOpen, setShopIsOpen] = useState(true);
+  const [togglingShopOpen, setTogglingShopOpen] = useState(false);
+  const [inkStatus, setInkStatus] = useState("READY");
+  const [noticeMessage, setNoticeMessage] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [razorpayKeyId, setRazorpayKeyId] = useState("");
+  const [razorpayKeySecret, setRazorpayKeySecret] = useState("");
+  const [razorpayWebhookSecret, setRazorpayWebhookSecret] = useState("");
+  const [hasRazorpayKeys, setHasRazorpayKeys] = useState(false);
+  const [hasWebhookSecret, setHasWebhookSecret] = useState(false);
   const [defaultBwPrinter, setDefaultBwPrinter] = useState("");
   const [defaultColorPrinter, setDefaultColorPrinter] = useState("");
+
+  // Password Change State
+  const [currentPass, setCurrentPass] = useState("");
+  const [newPass, setNewPass] = useState("");
+  const [confirmPass, setConfirmPass] = useState("");
+  const [changingPass, setChangingPass] = useState(false);
+  const [passMessage, setPassMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [rates, setRates] = useState({
     bwSingle: 2.0,
     bwDuplex: 3.0,
     colorSingle: 10.0,
     colorDuplex: 18.0,
     legalBw: 3.0,
+    a3Bw: 5.0,
+    a3Color: 20.0,
+    photo4x6: 15.0,
     minOrder: 2.0,
   });
   const [savingSettings, setSavingSettings] = useState(false);
@@ -122,8 +173,16 @@ export default function ShopkeeperDashboard() {
 
     if (!syncFormFields) return;
 
+    if (typeof shop.isOpen === "boolean") setShopIsOpen(shop.isOpen);
     if (shop.name) setShopName(shop.name);
     if (shop.upiId !== undefined) setShopUpiId(shop.upiId);
+    if (shop.inkStatus !== undefined) setInkStatus(shop.inkStatus);
+    if (shop.noticeMessage !== undefined) setNoticeMessage(shop.noticeMessage);
+    if (shop.logoUrl !== undefined) setLogoUrl(shop.logoUrl);
+    if (shop.razorpayKeyId !== undefined) setRazorpayKeyId(shop.razorpayKeyId);
+    if (shop.razorpayKeySecretMasked) setRazorpayKeySecret(shop.razorpayKeySecretMasked);
+    if (typeof shop.hasRazorpayKeys === "boolean") setHasRazorpayKeys(shop.hasRazorpayKeys);
+    if (typeof shop.hasWebhookSecret === "boolean") setHasWebhookSecret(shop.hasWebhookSecret);
     if (shop.defaultBwPrinter !== undefined) setDefaultBwPrinter(shop.defaultBwPrinter);
     if (shop.defaultColorPrinter !== undefined) setDefaultColorPrinter(shop.defaultColorPrinter);
 
@@ -133,7 +192,10 @@ export default function ShopkeeperDashboard() {
       const bwD = rules.find((r) => r.paperSize === "A4" && !r.isColor && r.isDuplex);
       const colS = rules.find((r) => r.paperSize === "A4" && r.isColor && !r.isDuplex);
       const colD = rules.find((r) => r.paperSize === "A4" && r.isColor && r.isDuplex);
-      const leg = rules.find((r) => r.paperSize === "Legal");
+      const leg = rules.find((r) => r.paperSize === "Legal" && !r.isColor);
+      const a3B = rules.find((r) => r.paperSize === "A3" && !r.isColor);
+      const a3C = rules.find((r) => r.paperSize === "A3" && r.isColor);
+      const photo = rules.find((r) => r.paperSize === "4x6" && r.isColor);
 
       setRates({
         bwSingle: bwS?.perPagePrice ?? 2.0,
@@ -141,6 +203,9 @@ export default function ShopkeeperDashboard() {
         colorSingle: colS?.perPagePrice ?? 10.0,
         colorDuplex: colD?.perPagePrice ?? 18.0,
         legalBw: leg?.perPagePrice ?? 3.0,
+        a3Bw: a3B?.perPagePrice ?? 5.0,
+        a3Color: a3C?.perPagePrice ?? 20.0,
+        photo4x6: photo?.perPagePrice ?? 15.0,
         minOrder: bwS?.minimumOrder ?? 2.0,
       });
     }
@@ -158,8 +223,98 @@ export default function ShopkeeperDashboard() {
     } catch {}
   }, [applyShopPayload]);
 
+  const showToast = useCallback((type: "ok" | "err", text: string) => {
+    setToast({ type, text });
+    setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  const openStandeeModal = useCallback(() => {
+    setQrLoading(true);
+    setQrError(false);
+    setShowStandee(true);
+  }, []);
+
+  const handleToggleShopOpen = async () => {
+    const nextState = !shopIsOpen;
+    setTogglingShopOpen(true);
+    try {
+      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isOpen: nextState }),
+      });
+      if (res.ok) {
+        setShopIsOpen(nextState);
+        showToast("ok", nextState ? "Shop is now Open for customer orders." : "Shop is now Closed.");
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast("err", err.error || "Failed to update shop Open/Closed state.");
+      }
+    } catch {
+      showToast("err", "Network error toggling shop state.");
+    } finally {
+      setTogglingShopOpen(false);
+    }
+  };
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("err", "Please choose a PNG, JPG, or WEBP image for your shop logo.");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onload = () => {
+        const size = 192;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const scale = Math.max(size / img.width, size / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        const dataUrl = canvas.toDataURL("image/png", 0.9);
+        setLogoUrl(dataUrl);
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!shopName.trim()) {
+      showToast("err", "Shop Display Name cannot be empty.");
+      return;
+    }
+    const trimmedUpi = shopUpiId.trim();
+    if (trimmedUpi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/.test(trimmedUpi)) {
+      showToast("err", "Please enter a valid UPI ID (e.g. name@upi or 9876543210@paytm).");
+      return;
+    }
+    const perPageRates = [
+      rates.bwSingle,
+      rates.bwDuplex,
+      rates.colorSingle,
+      rates.colorDuplex,
+      rates.legalBw,
+      rates.a3Bw,
+      rates.a3Color,
+      rates.photo4x6,
+    ];
+    if (perPageRates.some((r) => !Number.isFinite(r) || r <= 0) || !Number.isFinite(rates.minOrder) || rates.minOrder < 0) {
+      showToast("err", "All per-page rates must be greater than ₹0 and minimum order must be ₹0 or more.");
+      return;
+    }
+
     setSavingSettings(true);
     setSettingsSuccess(false);
     try {
@@ -169,15 +324,28 @@ export default function ShopkeeperDashboard() {
         { paperSize: "A4", isColor: true, isDuplex: false, perPagePrice: Number(rates.colorSingle), minimumOrder: Number(rates.minOrder) },
         { paperSize: "A4", isColor: true, isDuplex: true, perPagePrice: Number(rates.colorDuplex), minimumOrder: Number(rates.minOrder) },
         { paperSize: "Legal", isColor: false, isDuplex: false, perPagePrice: Number(rates.legalBw), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "Legal", isColor: false, isDuplex: true, perPagePrice: Number(rates.legalBw * 1.6), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "Legal", isColor: false, isDuplex: true, perPagePrice: rates.legalBw === 3 ? 5.0 : Math.round(rates.legalBw * 1.67 * 2) / 2, minimumOrder: Number(rates.minOrder) },
+        { paperSize: "Legal", isColor: true, isDuplex: false, perPagePrice: Number(rates.colorSingle) + 2, minimumOrder: Number(rates.minOrder) },
+        { paperSize: "A3", isColor: false, isDuplex: false, perPagePrice: Number(rates.a3Bw), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "A3", isColor: false, isDuplex: true, perPagePrice: Math.round(Number(rates.a3Bw) * 1.6 * 2) / 2, minimumOrder: Number(rates.minOrder) },
+        { paperSize: "A3", isColor: true, isDuplex: false, perPagePrice: Number(rates.a3Color), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "4x6", isColor: false, isDuplex: false, perPagePrice: Number(rates.photo4x6), minimumOrder: Number(rates.minOrder) },
+        { paperSize: "4x6", isColor: true, isDuplex: false, perPagePrice: Number(rates.photo4x6), minimumOrder: Number(rates.minOrder) },
       ];
 
       const res = await fetch(`/api/shops/${shopSlug}/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: shopName,
-          upiId: shopUpiId,
+          name: shopName.trim(),
+          upiId: trimmedUpi,
+          isOpen: shopIsOpen,
+          inkStatus,
+          noticeMessage,
+          logoUrl,
+          razorpayKeyId,
+          razorpayKeySecret,
+          ...(razorpayWebhookSecret.trim() ? { razorpayWebhookSecret: razorpayWebhookSecret.trim() } : {}),
           defaultBwPrinter,
           defaultColorPrinter,
           pricingRules,
@@ -185,16 +353,87 @@ export default function ShopkeeperDashboard() {
       });
 
       if (res.ok) {
+        const saved = await res.json();
+        if (saved.shop) applyShopPayload(saved.shop, true);
+        setRazorpayWebhookSecret("");
         setSettingsSuccess(true);
+        showToast("ok", "Shop settings and rates saved!");
         setTimeout(() => setSettingsSuccess(false), 3000);
       } else {
-        alert("Failed to update settings");
+        const err = await res.json().catch(() => ({}));
+        showToast("err", err.error || "Failed to update settings.");
       }
     } catch (err) {
       console.error("Save settings error:", err);
-      alert("Error saving settings");
+      showToast("err", "Network error saving settings.");
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleClearRazorpayKeys = async () => {
+    setSavingSettings(true);
+    try {
+      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearRazorpayKeys: true }),
+      });
+      if (res.ok) {
+        setRazorpayKeyId("");
+        setRazorpayKeySecret("");
+        setRazorpayWebhookSecret("");
+        setHasRazorpayKeys(false);
+        setHasWebhookSecret(false);
+        setConfirmClearRazorpay(false);
+        setSettingsSuccess(true);
+        showToast("ok", "Saved Razorpay keys removed.");
+        setTimeout(() => setSettingsSuccess(false), 3000);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast("err", err.error || "Failed to remove Razorpay keys.");
+      }
+    } catch {
+      showToast("err", "Network error removing Razorpay keys.");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handlePasswordChange = async () => {
+    setPassMessage(null);
+    if (!currentPass || !newPass) {
+      setPassMessage({ type: "err", text: "Enter current and new password." });
+      return;
+    }
+    if (newPass.length < 6) {
+      setPassMessage({ type: "err", text: "New password must be at least 6 characters." });
+      return;
+    }
+    if (newPass !== confirmPass) {
+      setPassMessage({ type: "err", text: "New passwords do not match." });
+      return;
+    }
+    setChangingPass(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword: currentPass, newPassword: newPass }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPassMessage({ type: "err", text: data.error || "Password update failed." });
+        return;
+      }
+      setPassMessage({ type: "ok", text: "Password updated successfully!" });
+      setCurrentPass("");
+      setNewPass("");
+      setConfirmPass("");
+    } catch {
+      setPassMessage({ type: "err", text: "Network error." });
+    } finally {
+      setChangingPass(false);
     }
   };
 
@@ -226,6 +465,12 @@ export default function ShopkeeperDashboard() {
         const data = await res.json();
         if (!data.authenticated || !data.shop) {
           router.replace("/login");
+          return;
+        }
+        if (data.shop.status === "PENDING_PAYMENT") {
+          router.replace(
+            `/setup-payment/${encodeURIComponent(data.shop.id)}?plan=${data.shop.plan || "BASIC"}`
+          );
           return;
         }
 
@@ -266,20 +511,65 @@ export default function ShopkeeperDashboard() {
       const res = await fetch(`/api/jobs/${jobId}/counter-approve`, {
         method: "POST",
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        showToast("ok", data.message || "Job queued for printing!");
+        await fetchJobs(shopId);
+      } else {
+        showToast("err", data.error || "Unable to approve print job.");
         await fetchJobs(shopId);
       }
     } catch (err) {
       console.error("Approval failed:", err);
+      showToast("err", "Network error approving job. Please try again.");
     } finally {
       setApprovingId(null);
     }
   };
 
-  const copyToken = () => {
-    navigator.clipboard.writeText(agentToken);
-    setCopiedToken(true);
-    setTimeout(() => setCopiedToken(false), 2000);
+  const handleCancelJob = async (jobId: string) => {
+    setCancellingId(jobId);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast("ok", `Job ${jobId} cancelled and file deleted.`);
+        await fetchJobs(shopId);
+      } else {
+        showToast("err", data.error || "Unable to cancel print job.");
+        await fetchJobs(shopId);
+      }
+    } catch (err) {
+      console.error("Cancel failed:", err);
+      showToast("err", "Network error cancelling job.");
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  const copyToken = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(agentToken);
+      } else {
+        const el = document.createElement("textarea");
+        el.value = agentToken;
+        el.style.position = "fixed";
+        el.style.opacity = "0";
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand("copy");
+        document.body.removeChild(el);
+      }
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 2000);
+    } catch {
+      showToast("err", "Could not copy token. Please copy it manually from Connect Printer.");
+    }
   };
 
   if (checkingAuth) {
@@ -298,11 +588,15 @@ export default function ShopkeeperDashboard() {
   const pendingCount = jobs.filter((j) => j.printStatus === "AWAITING_PAYMENT").length;
   const todaysPaidJobs = jobs.filter(
     (j) =>
+      j.printStatus !== "CANCELLED" &&
       (j.printStatus === "PRINTED" || j.paymentStatus === "PAID") &&
       new Date(j.createdAt).getTime() >= startOfToday
   );
   const todayRevenue = todaysPaidJobs.reduce((sum, j) => sum + j.totalAmount, 0);
-  const totalPagesPrinted = todaysPaidJobs.reduce((sum, j) => sum + j.totalPages * j.copies, 0);
+  const totalPagesPrinted = todaysPaidJobs.reduce(
+    (sum, j) => sum + countPagesInRange(j.pageRange, j.totalPages) * j.copies,
+    0
+  );
 
   const filteredReportJobs = jobs.filter((j) => {
     const t = new Date(j.createdAt).getTime();
@@ -312,28 +606,43 @@ export default function ShopkeeperDashboard() {
   });
 
   const reportPaidJobs = filteredReportJobs.filter(
-    (j) => j.paymentStatus === "PAID" || j.printStatus === "PRINTED"
+    (j) => j.printStatus !== "CANCELLED" && (j.paymentStatus === "PAID" || j.printStatus === "PRINTED")
   );
   const reportTotalRevenue = reportPaidJobs.reduce((s, j) => s + j.totalAmount, 0);
   const reportUpiRevenue = reportPaidJobs
-    .filter((j) => j.paymentMethod === "UPI")
+    .filter((j) => j.paymentMethod === "UPI" || j.paymentMethod === "RAZORPAY")
     .reduce((s, j) => s + j.totalAmount, 0);
   const reportCashRevenue = reportPaidJobs
-    .filter((j) => j.paymentMethod !== "UPI")
+    .filter((j) => j.paymentMethod !== "UPI" && j.paymentMethod !== "RAZORPAY")
     .reduce((s, j) => s + j.totalAmount, 0);
   const reportBwPages = reportPaidJobs
     .filter((j) => !j.isColor)
-    .reduce((s, j) => s + j.totalPages * j.copies, 0);
+    .reduce((s, j) => s + countPagesInRange(j.pageRange, j.totalPages) * j.copies, 0);
   const reportColorPages = reportPaidJobs
     .filter((j) => j.isColor)
-    .reduce((s, j) => s + j.totalPages * j.copies, 0);
+    .reduce((s, j) => s + countPagesInRange(j.pageRange, j.totalPages) * j.copies, 0);
+
+  const filteredQueueJobs = jobs.filter((job) => {
+    const matchesStatus =
+      queueStatusFilter === "ALL" || job.printStatus === queueStatusFilter;
+    const q = queueSearch.trim().toLowerCase();
+    if (!q) return matchesStatus;
+    return (
+      matchesStatus &&
+      (job.id.toLowerCase().includes(q) ||
+        job.originalFileName.toLowerCase().includes(q) ||
+        (job.customerPhone || "").toLowerCase().includes(q))
+    );
+  });
 
   const exportDaybookCsv = () => {
     const header = [
       "Token",
       "Date",
       "Document",
-      "Pages",
+      "TotalPages",
+      "PageRange",
+      "PrintedPages",
       "Copies",
       "ColorMode",
       "Sides",
@@ -349,10 +658,12 @@ export default function ShopkeeperDashboard() {
       return `"${formulaSafe}"`;
     };
     const rows = filteredReportJobs.map((j) => [
-      j.id,
+      sanitizeCsvCell(j.id),
       new Date(j.createdAt).toLocaleString("en-IN").replace(/,/g, ""),
       sanitizeCsvCell(j.originalFileName),
       j.totalPages,
+      sanitizeCsvCell(j.pageRange || "all"),
+      countPagesInRange(j.pageRange, j.totalPages) * j.copies,
       j.copies,
       j.isColor ? "Colour" : "B&W",
       j.isDuplex ? "Duplex" : "Single",
@@ -376,11 +687,36 @@ export default function ShopkeeperDashboard() {
 
   return (
     <div className="min-h-screen bg-[#fff9ec] text-[#111114] flex flex-col md:flex-row selection:bg-[#ffd22e]">
+      {/* MOBILE HEADER BAR */}
+      <div className="md:hidden bg-[#17171b] text-white px-4 py-3 flex items-center justify-between border-b border-[#26262e] print:hidden">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shrink-0">
+            <Printer className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="font-black text-sm leading-tight">PrintFlow</div>
+            <div className="text-[10px] text-slate-400 font-bold truncate">{shopName}</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+          className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
+          aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+        >
+          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </div>
+
       {/* 1. LEFT SIDEBAR */}
-      <aside className="w-full md:w-64 bg-[#17171b] text-slate-300 p-5 flex flex-col justify-between shrink-0 border-r border-[#26262e]">
+      <aside
+        className={`${
+          mobileMenuOpen ? "flex" : "hidden"
+        } md:flex w-full md:w-64 bg-[#17171b] text-slate-300 p-5 flex-col justify-between shrink-0 border-r border-[#26262e] print:hidden`}
+      >
         <div className="space-y-6">
           {/* Brand */}
-          <div className="flex items-center gap-3 pb-4 border-b border-[#26262e]">
+          <div className="hidden md:flex items-center gap-3 pb-4 border-b border-[#26262e]">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shadow-md">
               <Printer className="w-5 h-5" />
             </div>
@@ -393,7 +729,10 @@ export default function ShopkeeperDashboard() {
           {/* Nav Items */}
           <nav className="space-y-1 text-xs font-bold">
             <button
-              onClick={() => setActiveTab("queue")}
+              onClick={() => {
+                setActiveTab("queue");
+                setMobileMenuOpen(false);
+              }}
               className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
                 activeTab === "queue"
                   ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
@@ -405,7 +744,10 @@ export default function ShopkeeperDashboard() {
             </button>
 
             <button
-              onClick={() => setActiveTab("reports")}
+              onClick={() => {
+                setActiveTab("reports");
+                setMobileMenuOpen(false);
+              }}
               className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
                 activeTab === "reports"
                   ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
@@ -417,7 +759,10 @@ export default function ShopkeeperDashboard() {
             </button>
 
             <button
-              onClick={() => setActiveTab("settings")}
+              onClick={() => {
+                setActiveTab("settings");
+                setMobileMenuOpen(false);
+              }}
               className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
                 activeTab === "settings"
                   ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
@@ -425,11 +770,14 @@ export default function ShopkeeperDashboard() {
               }`}
             >
               <Sliders className="w-4 h-4 text-[#ffd22e]" />
-              <span>Rates &amp; Payment Settings</span>
+              <span>Rates &amp; Settings</span>
             </button>
 
             <button
-              onClick={() => setShowStandee(true)}
+              onClick={() => {
+                openStandeeModal();
+                setMobileMenuOpen(false);
+              }}
               className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition text-left"
             >
               <QrCode className="w-4 h-4 text-emerald-400" />
@@ -514,11 +862,46 @@ export default function ShopkeeperDashboard() {
       </aside>
 
       {/* 2. MAIN CONTENT AREA */}
-      <main className="flex-1 p-4 sm:p-8 space-y-6">
+      <main className="flex-1 p-4 sm:p-8 space-y-6 print:hidden">
+        {toast && (
+          <div
+            role="status"
+            className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 shadow-sm ${
+              toast.type === "ok"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-red-50 border-red-200 text-red-800"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {toast.type === "ok" ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              )}
+              <span>{toast.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-slate-500 hover:text-slate-800 font-black px-1"
+              aria-label="Dismiss notification"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {/* Top Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#ece3d2] rounded-2xl p-4 shadow-sm">
           <div>
             <div className="flex flex-wrap items-center gap-2">
+              {logoUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={logoUrl}
+                  alt={shopName}
+                  className="w-8 h-8 rounded-xl object-cover border border-[#ece3d2]"
+                />
+              )}
               <h1 className="text-xl font-black text-[#111114]">
                 {shopName}
               </h1>
@@ -531,6 +914,24 @@ export default function ShopkeeperDashboard() {
               <span className="px-2.5 py-0.5 rounded-full bg-[#ffd22e]/30 text-[#111114] text-[10px] font-black uppercase">
                 Plan: {shopPlan}
               </span>
+              <button
+                type="button"
+                onClick={handleToggleShopOpen}
+                disabled={togglingShopOpen}
+                className={`px-3 py-1 rounded-full text-[11px] font-black border transition inline-flex items-center gap-1.5 ${
+                  shopIsOpen
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
+                    : "bg-red-50 text-red-700 border-red-300 hover:bg-red-100"
+                }`}
+                title="Toggle whether customers can submit new print orders"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    shopIsOpen ? "bg-emerald-500 animate-pulse" : "bg-red-500"
+                  }`}
+                />
+                <span>{shopIsOpen ? "Shop Open" : "Shop Closed"}</span>
+              </button>
             </div>
             <p className="text-xs text-[#64748b] mt-0.5">
               Live automated Xerox counter • Zero WhatsApp downloads
@@ -550,7 +951,7 @@ export default function ShopkeeperDashboard() {
                     : "text-slate-600 hover:text-black"
                 }`}
               >
-                Queue ({jobs.length})
+                Live Print Queue ({jobs.length})
               </button>
               <button
                 onClick={() => setActiveTab("reports")}
@@ -560,7 +961,7 @@ export default function ShopkeeperDashboard() {
                     : "text-slate-600 hover:text-black"
                 }`}
               >
-                Reports
+                Reports &amp; Daybook
               </button>
               <button
                 onClick={() => setActiveTab("settings")}
@@ -570,7 +971,7 @@ export default function ShopkeeperDashboard() {
                     : "text-slate-600 hover:text-black"
                 }`}
               >
-                Rates &amp; UPI
+                Rates &amp; Settings
               </button>
             </div>
 
@@ -582,7 +983,7 @@ export default function ShopkeeperDashboard() {
               <span>Connect Printer</span>
             </button>
             <button
-              onClick={() => setShowStandee(true)}
+              onClick={openStandeeModal}
               className="px-3.5 py-2 rounded-xl bg-[#ffd22e] hover:bg-[#ffc000] text-[#111114] font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition"
             >
               <QrCode className="w-4 h-4" />
@@ -658,7 +1059,7 @@ export default function ShopkeeperDashboard() {
         {/* TAB 1: LIVE INCOMING QUEUE */}
         {activeTab === "queue" ? (
           <div id="queue" className="bg-white border border-[#ece3d2] rounded-3xl overflow-hidden shadow-xl">
-            <div className="p-4 sm:p-5 border-b border-[#ece3d2] flex items-center justify-between">
+            <div className="p-4 sm:p-5 border-b border-[#ece3d2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-black text-[#111114]">
                   Live Counter Print Queue
@@ -667,9 +1068,37 @@ export default function ShopkeeperDashboard() {
                   New customer uploads appear here in real-time
                 </p>
               </div>
-              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#ff2e63]/10 text-[#ff2e63]">
-                {jobs.length} Total Jobs
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={queueSearch}
+                    onChange={(e) => setQueueSearch(e.target.value)}
+                    placeholder="Search token or file..."
+                    className="pl-8 pr-3 py-1.5 rounded-xl bg-[#fffdf8] border border-[#ece3d2] text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63] w-44 sm:w-48"
+                  />
+                </div>
+                <select
+                  value={queueStatusFilter}
+                  onChange={(e) => setQueueStatusFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#fffdf8] border border-[#ece3d2] text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                  aria-label="Filter queue by status"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="AWAITING_PAYMENT">Awaiting Payment</option>
+                  <option value="QUEUED">Queued</option>
+                  <option value="PRINTING">Printing</option>
+                  <option value="PRINTED">Printed</option>
+                  <option value="FAILED">Failed</option>
+                  <option value="CANCELLED">Cancelled</option>
+                </select>
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#ff2e63]/10 text-[#ff2e63]">
+                  {filteredQueueJobs.length === jobs.length
+                    ? `${jobs.length} Total`
+                    : `${filteredQueueJobs.length} / ${jobs.length}`}
+                </span>
+              </div>
             </div>
 
             {loading ? (
@@ -684,6 +1113,10 @@ export default function ShopkeeperDashboard() {
                 <p className="text-xs text-slate-400 mt-1">
                   Scan the counter QR on your phone to send a test document!
                 </p>
+              </div>
+            ) : filteredQueueJobs.length === 0 ? (
+              <div className="p-10 text-center text-slate-500 text-xs font-bold">
+                No jobs match your current search or status filter.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -700,90 +1133,144 @@ export default function ShopkeeperDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ece3d2]">
-                    {jobs.map((job) => (
+                    {filteredQueueJobs.map((job) => (
                       <tr key={job.id} className="hover:bg-[#fffdf8] transition">
-                        <td className="py-3.5 px-4 font-mono font-black text-[#ff2e63] text-sm">
+                        <td className="py-3.5 px-4 font-mono font-black text-[#ff2e63] text-sm whitespace-nowrap">
                           {job.id}
                         </td>
-                        <td className="py-3.5 px-4 font-bold text-[#111114] max-w-[200px] truncate">
+                        <td
+                          className="py-3.5 px-4 font-bold text-[#111114] max-w-[200px] truncate"
+                          title={job.originalFileName}
+                        >
                           {job.originalFileName}
                         </td>
                         <td className="py-3.5 px-4 text-slate-700 font-semibold">
-                          <span>{job.totalPages} pgs</span> × {job.copies}{" "}
-                          {job.isDuplex && (
-                            <span className="text-[#ff2e63] bg-[#fff2f5] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
-                              Duplex
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="whitespace-nowrap">{job.totalPages} pgs × {job.copies}</span>
+                            <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                              {job.paperSize || "A4"}
                             </span>
-                          )}
-                          {job.isColor ? (
-                            <span className="text-[#ea580c] bg-[#fff7ed] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
-                              Colour
-                            </span>
-                          ) : (
-                            <span className="text-slate-600 text-[10px] ml-1 font-medium">B&amp;W</span>
-                          )}
+                            {job.pageRange && job.pageRange !== "all" && (
+                              <span className="text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                                p.{job.pageRange}
+                              </span>
+                            )}
+                            {job.isDuplex && (
+                              <span className="text-[#ff2e63] bg-[#fff2f5] px-1.5 py-0.5 rounded text-[10px] font-bold">
+                                Duplex
+                              </span>
+                            )}
+                            {job.isColor ? (
+                              <span className="text-[#ea580c] bg-[#fff7ed] px-1.5 py-0.5 rounded text-[10px] font-bold">
+                                Colour
+                              </span>
+                            ) : (
+                              <span className="text-slate-600 text-[10px] font-medium">B&amp;W</span>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-3.5 px-4 font-black text-sm text-[#111114]">
+                        <td className="py-3.5 px-4 font-black text-sm text-[#111114] whitespace-nowrap">
                           ₹{job.totalAmount.toFixed(2)}
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td className="py-3.5 px-4 whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-block whitespace-nowrap ${
                               job.paymentStatus === "PAID"
                                 ? "bg-[#dcfce7] text-[#15803d]"
                                 : "bg-[#fef3c7] text-[#b45309]"
                             }`}
                           >
-                            {job.paymentStatus} ({job.paymentMethod})
+                            {job.paymentStatus} ({job.paymentMethod === "PAY_AT_COUNTER" ? "Counter" : job.paymentMethod})
                           </span>
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td className="py-3.5 px-4 whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-block whitespace-nowrap ${
                               job.printStatus === "PRINTED"
                                 ? "bg-[#dcfce7] text-[#15803d]"
                                 : job.printStatus === "PRINTING"
                                 ? "bg-[#fef3c7] text-[#b45309] animate-pulse"
                                 : job.printStatus === "QUEUED"
                                 ? "bg-[#eff6ff] text-[#1d4ed8]"
+                                : job.printStatus === "CANCELLED"
+                                ? "bg-slate-200 text-slate-600"
                                 : "bg-amber-100 text-amber-800"
                             }`}
                           >
                             {job.printStatus}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right">
-                          {job.printStatus === "AWAITING_PAYMENT" ? (
-                            <button
-                              onClick={() => handleApprove(job.id)}
-                              disabled={approvingId === job.id}
-                              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition inline-flex items-center gap-1.5"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>
-                                {approvingId === job.id ? "Approving..." : "Approve & Print"}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {job.printStatus === "AWAITING_PAYMENT" ? (
+                              <>
+                                <button
+                                  onClick={() => handleApprove(job.id)}
+                                  disabled={approvingId === job.id || cancellingId === job.id}
+                                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition inline-flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {approvingId === job.id ? "Approving..." : "Approve & Print"}
+                                  </span>
+                                </button>
+                                <button
+                                  onClick={() => handleCancelJob(job.id)}
+                                  disabled={cancellingId === job.id || approvingId === job.id}
+                                  className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 border border-red-200 font-bold text-xs transition inline-flex items-center gap-1 whitespace-nowrap"
+                                  title="Reject and delete this job"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>{cancellingId === job.id ? "..." : "Cancel"}</span>
+                                </button>
+                              </>
+                            ) : job.printStatus === "FAILED" ? (
+                              <>
+                                <button
+                                  onClick={() => handleApprove(job.id)}
+                                  disabled={approvingId === job.id || cancellingId === job.id}
+                                  className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-black text-xs shadow transition inline-flex items-center gap-1"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>Retry</span>
+                                </button>
+                                <button
+                                  onClick={() => handleCancelJob(job.id)}
+                                  disabled={cancellingId === job.id || approvingId === job.id}
+                                  className="px-2.5 py-1 rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 border border-red-200 font-bold text-xs transition inline-flex items-center gap-1"
+                                  title="Cancel failed job"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>Cancel</span>
+                                </button>
+                              </>
+                            ) : job.printStatus === "QUEUED" ? (
+                              <>
+                                <span className="text-[#1d4ed8] font-bold text-xs italic">
+                                  Queued for Agent
+                                </span>
+                                <button
+                                  onClick={() => handleCancelJob(job.id)}
+                                  disabled={cancellingId === job.id}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700 font-bold text-[11px] transition inline-flex items-center gap-1"
+                                  title="Cancel queued job"
+                                >
+                                  <XCircle className="w-3 h-3" />
+                                  <span>Cancel</span>
+                                </button>
+                              </>
+                            ) : job.printStatus === "PRINTED" ? (
+                              <span className="text-[#15803d] font-bold text-xs">
+                                ✓ Printed
                               </span>
-                            </button>
-                          ) : job.printStatus === "FAILED" ? (
-                            <button
-                              onClick={() => handleApprove(job.id)}
-                              disabled={approvingId === job.id}
-                              className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-black text-xs shadow transition inline-flex items-center gap-1"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              <span>Retry</span>
-                            </button>
-                          ) : job.printStatus === "QUEUED" ? (
-                            <span className="text-[#1d4ed8] font-bold text-xs italic">
-                              Queued for Agent
-                            </span>
-                          ) : job.printStatus === "PRINTED" ? (
-                            <span className="text-[#15803d] font-bold text-xs">
-                              ✓ Printed
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 text-xs">-</span>
-                          )}
+                            ) : job.printStatus === "CANCELLED" ? (
+                              <span className="text-slate-500 font-bold text-xs">
+                                Cancelled
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-xs">-</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -859,6 +1346,93 @@ export default function ShopkeeperDashboard() {
                   className="w-full bg-[#fffdf8] border border-[#ece3d2] rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
                 />
                 <p className="text-[10px] text-slate-400">Customer GPay / PhonePe / Paytm payments go directly here</p>
+              </div>
+            </div>
+
+            {/* Storefront Availability, Notice Banner & Shop Logo */}
+            <div className="p-4 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Store className="w-4 h-4 text-[#ff2e63]" />
+                  <h3 className="text-sm font-black text-[#111114]">
+                    Live Storefront Controls &amp; Branding
+                  </h3>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-black">
+                  <input
+                    type="checkbox"
+                    checked={shopIsOpen}
+                    onChange={(e) => setShopIsOpen(e.target.checked)}
+                    className="w-4 h-4 accent-[#ff2e63] rounded"
+                  />
+                  <span className={shopIsOpen ? "text-emerald-700" : "text-red-600"}>
+                    {shopIsOpen ? "Shop Open (Accepting Orders)" : "Shop Closed (Orders Paused)"}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Printer Ink / Paper Status
+                  </label>
+                  <select
+                    value={inkStatus}
+                    onChange={(e) => setInkStatus(e.target.value)}
+                    className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                  >
+                    <option value="READY">Sab Theek (Ready for All Prints)</option>
+                    <option value="LOW_INK">Ink Kam Hai (Low Ink Alert)</option>
+                    <option value="PAPER_OUT">Paper Khatam (Refilling Tray)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#ff2e63]" />
+                    <span>Apni Shop Ka Logo (Customer Portal &amp; QR)</span>
+                  </label>
+                  <div className="flex items-center gap-3">
+                    {logoUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={logoUrl}
+                        alt="Shop Logo Preview"
+                        className="w-10 h-10 rounded-xl object-cover border border-[#ece3d2] shrink-0"
+                      />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleLogoUpload}
+                      className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#fff2f5] file:text-[#ff2e63] hover:file:bg-[#ffe4eb]"
+                    />
+                    {logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setLogoUrl("")}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold shrink-0"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Megaphone className="w-3.5 h-3.5 text-[#ff5722]" />
+                  <span>Customer Notice Banner (Portal par dikhega)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={noticeMessage}
+                  onChange={(e) => setNoticeMessage(e.target.value)}
+                  placeholder="e.g. Aaj sirf Black & White chalu hai ya 10% offer on 50+ pages"
+                  className="w-full bg-white border border-[#d1d5db] rounded-xl px-3.5 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                />
               </div>
             </div>
 
@@ -999,6 +1573,51 @@ export default function ShopkeeperDashboard() {
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">A3 B&amp;W Print</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={rates.a3Bw}
+                      onChange={(e) => setRates({ ...rates, a3Bw: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">A3 Colour Print</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={rates.a3Color}
+                      onChange={(e) => setRates({ ...rates, a3Color: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">4×6 Photo Print</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={rates.photo4x6}
+                      onChange={(e) => setRates({ ...rates, photo4x6: parseFloat(e.target.value) || 0 })}
+                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
                   <div className="text-xs font-bold text-slate-700">Minimum Order (न्यूनतम शुल्क)</div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-sm font-black text-slate-400">₹</span>
@@ -1015,25 +1634,185 @@ export default function ShopkeeperDashboard() {
               </div>
             </div>
 
-            {/* Razorpay Gateway Status */}
-            <div className="p-4 rounded-2xl bg-[#17171b] text-white space-y-3">
-              <div className="flex items-center justify-between">
+            {/* Per-Shop Razorpay Gateway Settings */}
+            <div className="p-5 rounded-2xl bg-[#17171b] text-white space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CreditCard className="w-4 h-4 text-[#ffd22e]" />
-                  <span className="text-xs font-bold">Razorpay Online Gateway Integration</span>
+                  <span className="text-sm font-black">Your Razorpay Payment Gateway (0% Commission)</span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black">
-                  Active (All UPI Apps &amp; Cards Supported)
+                <span
+                  className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black self-start sm:self-auto ${
+                    hasRazorpayKeys
+                      ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                  }`}
+                >
+                  {hasRazorpayKeys
+                    ? "Your Merchant Keys Active ✓"
+                    : "Optional • Connect to Receive Online Payouts Directly"}
                 </span>
               </div>
 
               <p className="text-xs text-slate-400 leading-relaxed">
-                When customers pay online, the money is captured via Razorpay and PrintFlow automatically sends the print command to your physical printer without you touching the keyboard.
+                Paste your own Razorpay Key ID &amp; Secret (works with Individual / Unregistered Business PAN + savings bank). When connected, customer UPI/card payments go directly into your Razorpay account.
               </p>
 
-              <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
-                <span>Webhook Endpoint: /api/webhooks/razorpay</span>
-                <span className="text-emerald-400">Auto-Print Webhook Active ✓</span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-bold text-slate-300">
+                    Razorpay Key ID
+                  </label>
+                  <input
+                    type="text"
+                    value={razorpayKeyId}
+                    onChange={(e) => setRazorpayKeyId(e.target.value)}
+                    placeholder="rzp_live_... or rzp_test_..."
+                    className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#ffd22e]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-bold text-slate-300">
+                    Razorpay Key Secret
+                  </label>
+                  <input
+                    type="password"
+                    value={razorpayKeySecret}
+                    onChange={(e) => setRazorpayKeySecret(e.target.value)}
+                    placeholder="Enter Key Secret"
+                    className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#ffd22e]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-bold text-slate-300">
+                    Webhook Secret (Optional)
+                  </label>
+                  <input
+                    type="password"
+                    value={razorpayWebhookSecret}
+                    onChange={(e) => setRazorpayWebhookSecret(e.target.value)}
+                    placeholder={
+                      hasWebhookSecret
+                        ? "•••••••• (saved — leave blank to keep)"
+                        : "Webhook signing secret"
+                    }
+                    className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#ffd22e]"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-mono">Webhook Endpoint: /api/webhooks/razorpay</span>
+                  <Link href="/setup-guide" className="text-[#ffd22e] hover:underline font-bold">
+                    Razorpay Setup Guide ↗
+                  </Link>
+                </div>
+                {hasRazorpayKeys && (
+                  confirmClearRazorpay ? (
+                    <div className="flex items-center gap-2 self-start sm:self-auto">
+                      <button
+                        type="button"
+                        onClick={handleClearRazorpayKeys}
+                        disabled={savingSettings}
+                        className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold"
+                      >
+                        Confirm Remove
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearRazorpay(false)}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 font-bold"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearRazorpay(true)}
+                      className="px-3 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 font-bold self-start sm:self-auto"
+                    >
+                      Clear Saved Razorpay Keys
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* Subscription Renewal & Change Password Row */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+              <div className="p-4 rounded-2xl bg-[#fff9ec] border border-[#ece3d2] flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#ff2e63]" />
+                    <h3 className="text-sm font-black text-[#111114]">
+                      Subscription Plan &amp; Billing
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Current Plan: <b className="text-[#111114]">{shopPlan}</b>
+                    {subscriptionExpiresAt
+                      ? ` • Expires ${new Date(subscriptionExpiresAt).toLocaleDateString("en-IN")}`
+                      : ""}
+                  </p>
+                </div>
+                <Link
+                  href={`/setup-payment/${encodeURIComponent(shopId)}?plan=${shopPlan === "FREE_TRIAL" ? "BASIC" : shopPlan}`}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black transition"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#ffd22e]" />
+                  <span>Renew or Upgrade Plan →</span>
+                </Link>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-3">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[#ff2e63]" />
+                  <h3 className="text-sm font-black text-[#111114]">Change Shop Password</h3>
+                </div>
+                {passMessage && (
+                  <div
+                    className={`p-2 rounded-lg text-xs font-bold ${
+                      passMessage.type === "ok"
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        : "bg-red-50 text-red-700 border border-red-200"
+                    }`}
+                  >
+                    {passMessage.text}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="password"
+                    placeholder="Current password"
+                    value={currentPass}
+                    onChange={(e) => setCurrentPass(e.target.value)}
+                    className="bg-white border border-[#d1d5db] rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
+                  />
+                  <input
+                    type="password"
+                    placeholder="New password"
+                    value={newPass}
+                    onChange={(e) => setNewPass(e.target.value)}
+                    className="bg-white border border-[#d1d5db] rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
+                  />
+                  <input
+                    type="password"
+                    placeholder="Confirm new password"
+                    value={confirmPass}
+                    onChange={(e) => setConfirmPass(e.target.value)}
+                    className="bg-white border border-[#d1d5db] rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePasswordChange}
+                  disabled={changingPass}
+                  className="px-4 py-2 rounded-xl bg-[#ff2e63] hover:opacity-95 disabled:opacity-50 text-white text-xs font-black transition"
+                >
+                  {changingPass ? "Updating Password..." : "Update Password"}
+                </button>
               </div>
             </div>
           </form>
@@ -1138,29 +1917,63 @@ export default function ShopkeeperDashboard() {
                       <th className="py-2.5 px-4">File</th>
                       <th className="py-2.5 px-4">Volume</th>
                       <th className="py-2.5 px-4">Mode</th>
+                      <th className="py-2.5 px-4">Status</th>
                       <th className="py-2.5 px-4 text-right">Amount</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ece3d2]">
-                    {filteredReportJobs.map((job) => (
-                      <tr key={`rep_${job.id}`} className="hover:bg-[#fffdf8]">
-                        <td className="py-2.5 px-4 font-mono font-bold text-[#ff2e63]">{job.id}</td>
-                        <td className="py-2.5 px-4 text-slate-500">
-                          {new Date(job.createdAt).toLocaleString("en-IN", {
-                            day: "2-digit",
-                            month: "short",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </td>
-                        <td className="py-2.5 px-4 font-bold max-w-[180px] truncate">{job.originalFileName}</td>
-                        <td className="py-2.5 px-4 text-slate-600">
-                          {job.totalPages * job.copies} pgs ({job.isColor ? "Colour" : "B&W"})
-                        </td>
-                        <td className="py-2.5 px-4 font-bold">{job.paymentMethod}</td>
-                        <td className="py-2.5 px-4 text-right font-black">₹{job.totalAmount.toFixed(2)}</td>
-                      </tr>
-                    ))}
+                    {filteredReportJobs.map((job) => {
+                      const printedPages =
+                        countPagesInRange(job.pageRange, job.totalPages) * job.copies;
+                      return (
+                        <tr key={`rep_${job.id}`} className="hover:bg-[#fffdf8]">
+                          <td className="py-2.5 px-4 font-mono font-bold text-[#ff2e63] whitespace-nowrap">
+                            {job.id}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">
+                            {new Date(job.createdAt).toLocaleString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </td>
+                          <td
+                            className="py-2.5 px-4 font-bold max-w-[180px] truncate"
+                            title={job.originalFileName}
+                          >
+                            {job.originalFileName}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                            {printedPages} pgs ({job.isColor ? "Colour" : "B&W"})
+                            {job.pageRange && job.pageRange !== "all" ? ` · p.${job.pageRange}` : ""}
+                          </td>
+                          <td className="py-2.5 px-4 font-bold whitespace-nowrap">
+                            {job.paymentMethod === "PAY_AT_COUNTER" ? "Counter" : job.paymentMethod}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                job.printStatus === "CANCELLED"
+                                  ? "bg-slate-200 text-slate-600"
+                                  : job.paymentStatus === "PAID" || job.printStatus === "PRINTED"
+                                  ? "bg-[#dcfce7] text-[#15803d]"
+                                  : "bg-[#fef3c7] text-[#b45309]"
+                              }`}
+                            >
+                              {job.printStatus === "CANCELLED"
+                                ? "CANCELLED"
+                                : job.paymentStatus === "PAID" || job.printStatus === "PRINTED"
+                                ? "PAID"
+                                : "UNPAID"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-black whitespace-nowrap">
+                            ₹{job.totalAmount.toFixed(2)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1171,11 +1984,12 @@ export default function ShopkeeperDashboard() {
 
       {/* 3. PRINTABLE COUNTER STANDEE MODAL */}
       {showStandee && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white text-[#111114] rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl relative border-4 border-[#ff2e63]">
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:static print:bg-white print:p-0 print:backdrop-blur-none">
+          <div className="bg-white text-[#111114] rounded-3xl max-w-sm w-full max-h-[90vh] overflow-y-auto p-6 text-center shadow-2xl relative border-4 border-[#ff2e63] print:max-h-none print:overflow-visible print:shadow-none print:mx-auto">
             <button
               onClick={() => setShowStandee(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-800 text-sm font-black"
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-800 text-sm font-black print:hidden"
+              aria-label="Close standee modal"
             >
               ✕
             </button>
@@ -1184,6 +1998,17 @@ export default function ShopkeeperDashboard() {
               SELF-SERVICE XEROX COUNTER
             </div>
 
+            {logoUrl && (
+              <div className="mb-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={logoUrl}
+                  alt={shopName}
+                  className="w-12 h-12 rounded-2xl object-cover border border-[#ece3d2] mx-auto shadow-sm"
+                />
+              </div>
+            )}
+
             <h3 className="text-xl font-black text-[#111114]">
               {shopName}
             </h3>
@@ -1191,13 +2016,44 @@ export default function ShopkeeperDashboard() {
               Scan with your Phone Camera or Google Lens
             </p>
 
-            <div className="my-4 p-4 bg-[#fffdf8] rounded-2xl border-2 border-dashed border-[#ff2e63] inline-block shadow-inner">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`/api/qr/${shopSlug}`}
-                alt="Counter Print QR"
-                className="w-52 h-52 mx-auto object-contain"
-              />
+            <div className="my-4 p-4 bg-[#fffdf8] rounded-2xl border-2 border-dashed border-[#ff2e63] inline-block shadow-inner min-w-[232px] min-h-[232px] flex items-center justify-center">
+              {qrError ? (
+                <div className="w-52 h-52 flex flex-col items-center justify-center gap-2 text-xs text-red-600 font-bold">
+                  <AlertCircle className="w-6 h-6" />
+                  <span>Failed to load QR code</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQrError(false);
+                      setQrLoading(true);
+                      setQrRetryKey((k) => k + 1);
+                    }}
+                    className="px-3 py-1 rounded-lg bg-[#ff2e63] text-white font-bold"
+                  >
+                    Retry QR
+                  </button>
+                </div>
+              ) : (
+                <div className="relative w-52 h-52 flex items-center justify-center">
+                  {qrLoading && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-[#fffdf8]">
+                      <RefreshCw className="w-6 h-6 text-[#ff2e63] animate-spin" />
+                    </div>
+                  )}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={`${shopSlug}_${qrRetryKey}`}
+                    src={`/api/qr/${encodeURIComponent(shopSlug)}?v=${qrRetryKey}`}
+                    alt="Counter Print QR"
+                    onLoad={() => setQrLoading(false)}
+                    onError={() => {
+                      setQrLoading(false);
+                      setQrError(true);
+                    }}
+                    className="w-52 h-52 mx-auto object-contain"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5 text-xs text-slate-700 font-bold text-left bg-[#fff9ec] p-3 rounded-xl border border-[#ece3d2]">
@@ -1221,19 +2077,40 @@ export default function ShopkeeperDashboard() {
               </div>
             </div>
 
-            <button
-              onClick={() => window.print()}
-              className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg transition flex items-center justify-center gap-2"
-            >
-              <Download className="w-4 h-4" />
-              <span>Print This Standee for Counter</span>
-            </button>
+            <div className="mt-4 space-y-2 print:hidden">
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={`/api/qr/${shopSlug}?format=png&download=1`}
+                  download={`PrintFlow-QR-${shopSlug}.png`}
+                  className="py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white font-black text-xs shadow transition flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>QR PNG</span>
+                </a>
+                <a
+                  href={`/api/qr/${shopSlug}?format=svg&download=1`}
+                  download={`PrintFlow-QR-${shopSlug}.svg`}
+                  className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#111114] font-black text-xs border border-slate-300 transition flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>QR SVG</span>
+                </a>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg transition flex items-center justify-center gap-2"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print Counter Poster Standee</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
       {/* 4. AGENT SETUP & PAIRING MODAL */}
       {showAgentModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:hidden">
           <div className="bg-[#121216] border border-[#262630] text-white rounded-3xl max-w-xl w-full p-6 shadow-2xl relative">
             <button
               onClick={() => setShowAgentModal(false)}

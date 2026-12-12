@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { JobStore } from "@/lib/store";
 import { StorageService } from "@/lib/storage";
+import { notifyPrintCompleted } from "@/lib/notifications";
 
 export async function POST(
   request: NextRequest,
@@ -38,12 +39,29 @@ export async function POST(
       return NextResponse.json({ error: "Forbidden: job does not belong to this shop agent." }, { status: 403 });
     }
 
+    if (job.printStatus === "CANCELLED") {
+      return NextResponse.json(
+        { error: "Job was cancelled by customer; temporary file already deleted." },
+        { status: 409 }
+      );
+    }
+
     const updatedJob = await JobStore.updateJobStatus(id, status);
 
     // If successfully printed, automatically purge temporary file for customer privacy & data security
     if (status === "PRINTED" && job.fileKey) {
       await StorageService.deleteFile(job.fileKey);
       console.log(`[Privacy Security] Successfully deleted temporary customer file: ${job.fileKey}`);
+    }
+
+    if (status === "PRINTED" && job.printStatus !== "PRINTED" && job.customerPhone) {
+      void notifyPrintCompleted({
+        customerPhone: job.customerPhone,
+        shopName: shop.name,
+        jobId: job.id,
+        fileName: job.originalFileName,
+        totalAmount: job.totalAmount,
+      });
     }
 
     return NextResponse.json({

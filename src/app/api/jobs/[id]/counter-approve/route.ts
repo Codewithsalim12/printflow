@@ -23,13 +23,30 @@ export async function POST(
       return NextResponse.json({ error: "Forbidden: job belongs to another shop." }, { status: 403 });
     }
 
+    if (existingJob.printStatus === "CANCELLED" || existingJob.fileDeletedAt) {
+      return NextResponse.json(
+        { error: "Cannot approve: this job was cancelled or expired and its file was deleted." },
+        { status: 409 }
+      );
+    }
+    if (existingJob.printStatus === "PRINTED" || existingJob.printStatus === "PRINTING") {
+      return NextResponse.json(
+        { error: `Job is already ${existingJob.printStatus.toLowerCase()}.` },
+        { status: 409 }
+      );
+    }
+
+    const isRetry = existingJob.printStatus === "FAILED";
+
     // Mark as PAID and QUEUED for the Windows Print Agent to pick up
     const updatedJob = await JobStore.updateJobStatus(id, "QUEUED", "PAID");
 
     return NextResponse.json({
       success: true,
       job: updatedJob,
-      message: "Payment confirmed at counter! Job queued for printer.",
+      message: isRetry
+        ? "Failed job re-queued for printer!"
+        : "Payment confirmed at counter! Job queued for printer.",
     });
   } catch (error) {
     console.error("Error approving counter job:", error);

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   QrCode,
@@ -14,26 +14,74 @@ import {
   Lock,
   Copy,
   Check,
-  ExternalLink
+  ExternalLink,
+  Menu,
+  X,
+  AlertCircle,
 } from "lucide-react";
+
+const subscribeDpdp = (onStoreChange: () => void) => {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener("printflow-dpdp-change", onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener("printflow-dpdp-change", onStoreChange);
+  };
+};
+
+const getDpdpSnapshot = (): boolean => {
+  try {
+    return localStorage.getItem("printflow_dpdp_agreed") === "1";
+  } catch {
+    return false;
+  }
+};
+
+const getDpdpServerSnapshot = (): boolean => false;
 
 export default function HomePage() {
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
-  const [showDemoModal, setShowDemoModal] = useState(false);
   const [showInquiryModal, setShowInquiryModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-
-  // Demo form state
-  const [demoShop, setDemoShop] = useState("");
-  const [demoMobile, setDemoMobile] = useState("");
-  const [demoPrinter, setDemoPrinter] = useState("HP");
-  const [demoSuccess, setDemoSuccess] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Inquiry form state
   const [inqName, setInqName] = useState("");
   const [inqMobile, setInqMobile] = useState("");
   const [inqMsg, setInqMsg] = useState("");
+  const [inqSubmitting, setInqSubmitting] = useState(false);
+  const [inqError, setInqError] = useState("");
   const [inqSuccess, setInqSuccess] = useState(false);
+
+  // DPDP Notice Bar (persisted in localStorage)
+  const dpdpAgreed = useSyncExternalStore(subscribeDpdp, getDpdpSnapshot, getDpdpServerSnapshot);
+
+  // Live promo countdown (counts down to end of today)
+  const [countdownText, setCountdownText] = useState("--:--:--");
+
+  useEffect(() => {
+    const updateCountdown = () => {
+      const now = new Date();
+      const endOfDay = new Date(now);
+      endOfDay.setHours(23, 59, 59, 999);
+      const diffSec = Math.max(0, Math.floor((endOfDay.getTime() - now.getTime()) / 1000));
+      const h = String(Math.floor(diffSec / 3600)).padStart(2, "0");
+      const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, "0");
+      const s = String(diffSec % 60).padStart(2, "0");
+      setCountdownText(`${h}:${m}:${s}`);
+    };
+
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const handleDpdpAgree = () => {
+    try {
+      localStorage.setItem("printflow_dpdp_agreed", "1");
+      window.dispatchEvent(new Event("printflow-dpdp-change"));
+    } catch {}
+  };
 
   const copyPromo = () => {
     navigator.clipboard.writeText("PRINT50");
@@ -41,27 +89,56 @@ export default function HomePage() {
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleDemoSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setDemoSuccess(true);
-    setTimeout(() => {
-      setShowDemoModal(false);
-      setDemoSuccess(false);
-      setDemoShop("");
-      setDemoMobile("");
-    }, 2200);
+  const openInquiryModal = () => {
+    setInqError("");
+    setInqSuccess(false);
+    setShowInquiryModal(true);
   };
 
-  const handleInquirySubmit = (e: React.FormEvent) => {
+  const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setInqSuccess(true);
-    setTimeout(() => {
-      setShowInquiryModal(false);
-      setInqSuccess(false);
+    const cleanPhone = inqMobile.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setInqError("Please enter a valid 10-digit Indian mobile/WhatsApp number.");
+      return;
+    }
+    if (!inqName.trim() || !inqMsg.trim()) {
+      setInqError("Please enter your name and message.");
+      return;
+    }
+
+    setInqSubmitting(true);
+    setInqError("");
+    try {
+      const res = await fetch("/api/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "BUSINESS_INQUIRY",
+          name: inqName.trim(),
+          phone: cleanPhone,
+          message: inqMsg.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setInqError(data.error || "Could not submit inquiry. Please try again.");
+        return;
+      }
+
+      setInqSuccess(true);
       setInqName("");
       setInqMobile("");
       setInqMsg("");
-    }, 2200);
+      setTimeout(() => {
+        setShowInquiryModal(false);
+        setInqSuccess(false);
+      }, 2200);
+    } catch {
+      setInqError("Network error. Please try again.");
+    } finally {
+      setInqSubmitting(false);
+    }
   };
 
   const faqs = [
@@ -100,12 +177,12 @@ export default function HomePage() {
             <span className="bg-white/20 px-2 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-black">
               🔥 SPECIAL LAUNCH OFFER
             </span>
-            <span>Get 50% Flat OFF on 1-Year & Lifetime Setup!</span>
+            <span>Get 50% Flat OFF on Paid Plans with PRINT50!</span>
           </div>
 
           <div className="flex items-center gap-2">
             <div className="bg-black/30 px-2.5 py-1 rounded-lg font-mono text-[11px] text-[#fef08a] font-bold">
-              ⏳ Ends in: 03:45:18
+              ⏳ Ends today: {countdownText}
             </div>
             <button
               onClick={copyPromo}
@@ -148,22 +225,25 @@ export default function HomePage() {
           </div>
 
           {/* Nav Links */}
-          <nav className="hidden md:flex items-center gap-1 text-sm font-bold text-[#3a3f47]">
-            <a href="#how-it-works" className="px-3 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
+          <nav className="hidden lg:flex items-center gap-1 text-sm font-bold text-[#3a3f47]">
+            <a href="#how-it-works" className="px-2.5 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
               How it works
             </a>
-            <a href="#features" className="px-3 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
+            <a href="#features" className="px-2.5 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
               Features
             </a>
-            <a href="#comparison" className="px-3 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
-              Pehle vs Ab
-            </a>
-            <a href="#pricing" className="px-3 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
+            <a href="#pricing" className="px-2.5 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
               Pricing
             </a>
-            <a href="#faq" className="px-3 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
-              FAQ
-            </a>
+            <Link href="/setup-guide" className="px-2.5 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
+              How to Setup
+            </Link>
+            <Link href="/about" className="px-2.5 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
+              About
+            </Link>
+            <Link href="/contact" className="px-2.5 py-1.5 rounded-xl hover:text-[#ff2e63] hover:bg-[#ffd22e]/20 transition">
+              Contact
+            </Link>
           </nav>
 
           {/* Action CTAs */}
@@ -180,8 +260,40 @@ export default function HomePage() {
             >
               <span>🚀 Register Shop</span>
             </Link>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              className="lg:hidden p-2 rounded-xl border border-[#ece3d2] bg-white text-[#111114] hover:bg-slate-50"
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
           </div>
         </div>
+
+        {/* Mobile Nav Drawer */}
+        {mobileMenuOpen && (
+          <nav className="lg:hidden border-t border-[#ece3d2] bg-[#fffdf8] px-4 py-3 flex flex-col gap-1 text-sm font-bold text-[#3a3f47]">
+            <a href="#how-it-works" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-xl hover:bg-[#ffd22e]/20">
+              How it works
+            </a>
+            <a href="#features" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-xl hover:bg-[#ffd22e]/20">
+              Features
+            </a>
+            <a href="#pricing" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-xl hover:bg-[#ffd22e]/20">
+              Pricing
+            </a>
+            <Link href="/setup-guide" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-xl hover:bg-[#ffd22e]/20">
+              How to Setup
+            </Link>
+            <Link href="/about" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-xl hover:bg-[#ffd22e]/20">
+              About
+            </Link>
+            <Link href="/contact" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-xl hover:bg-[#ffd22e]/20">
+              Contact
+            </Link>
+          </nav>
+        )}
       </header>
 
       {/* 3. HERO SECTION (EXACT 2-COLUMN SPLIT WITH 3D PHONE + LASER SWEEP + 3D PRINTER) */}
@@ -268,12 +380,12 @@ export default function HomePage() {
                   <span>💰 See Setup Price ↓</span>
                 </a>
 
-                <button
-                  onClick={() => setShowDemoModal(true)}
+                <Link
+                  href="/signup?plan=FREE_TRIAL"
                   className="px-6 py-3.5 rounded-full bg-white border-2 border-[#ff1a60] text-[#ff1a60] font-extrabold text-sm sm:text-base shadow-sm hover:bg-[#fff5f8] hover:-translate-y-0.5 transition flex items-center gap-2"
                 >
                   <span>🎯 Register Demo</span>
-                </button>
+                </Link>
 
                 <Link
                   href="/print/sharma-cyber-cafe"
@@ -286,15 +398,15 @@ export default function HomePage() {
             </div>
 
             {/* Right Artwork Column (3D Phone + Laser Sweep + 3D Printer Animation) */}
-            <div className="lg:col-span-5 flex flex-col items-center justify-center relative mt-4 lg:mt-0">
+            <div className="lg:col-span-5 flex flex-col items-center justify-center relative pt-6 mt-4 lg:mt-0">
               {/* Floating Auto-Print Badge */}
-              <div className="absolute top-2 right-4 sm:right-10 bg-gradient-to-r from-[#ffd22e] to-[#ffc000] text-[#111114] text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-lg shadow-[#ffd22e]/40 z-20 anim-float flex items-center gap-1.5">
+              <div className="absolute top-0 right-4 sm:right-10 bg-gradient-to-r from-[#ffd22e] to-[#ffc000] text-[#111114] text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-lg shadow-[#ffd22e]/40 z-20 anim-float flex items-center gap-1.5">
                 <Zap className="w-3.5 h-3.5 fill-current" />
-                <span>⚡ Auto Print</span>
+                <span>Auto Print</span>
               </div>
 
               {/* 3D Smartphone Card */}
-              <div className="w-[220px] sm:w-[240px] bg-white border-[5px] border-[#efe9f6] rounded-[28px] shadow-2xl p-3 relative -rotate-3 -translate-y-2 z-10">
+              <div className="w-[220px] sm:w-[240px] bg-white border-[5px] border-[#efe9f6] rounded-[28px] shadow-2xl p-3 relative -rotate-3 z-10">
                 <div className="flex items-center justify-between mb-2 px-1 text-[11px] font-bold text-slate-700">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-[#ff2e63]" />
@@ -651,9 +763,9 @@ export default function HomePage() {
                 🎉 LAUNCH OFFER
               </span>
               <div>
-                <h3 className="font-extrabold text-base text-[#111114]">Free Trial</h3>
-                <div className="text-3xl font-black text-[#ff2e63] my-2">Free</div>
-                <div className="text-xs font-bold text-slate-800">2 Hours access</div>
+                <h3 className="font-extrabold text-base text-[#111114]">Free Demo</h3>
+                <div className="text-3xl font-black text-[#ff2e63] my-2">₹0</div>
+                <div className="text-xs font-bold text-slate-800">2 Days access</div>
                 <div className="text-[11px] text-slate-500 mb-4">No card needed, test immediately</div>
                 <ul className="text-xs space-y-2 border-t border-slate-100 pt-3 text-slate-700 font-medium">
                   <li>✓ Unlimited print jobs</li>
@@ -661,12 +773,12 @@ export default function HomePage() {
                   <li>✓ Desktop auto-print</li>
                 </ul>
               </div>
-              <button
-                onClick={() => setShowDemoModal(true)}
-                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#ff2e63] hover:text-[#ff2e63] transition"
+              <Link
+                href="/signup?plan=FREE_TRIAL"
+                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#ff2e63] hover:text-[#ff2e63] transition text-center block"
               >
-                Get Started
-              </button>
+                Start 2-Day Free Demo
+              </Link>
             </div>
 
             {/* 2. Monthly */}
@@ -683,12 +795,12 @@ export default function HomePage() {
                   <li>✓ Priority support</li>
                 </ul>
               </div>
-              <button
-                onClick={() => setShowDemoModal(true)}
-                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#ff2e63] hover:text-[#ff2e63] transition"
+              <Link
+                href="/signup?plan=BASIC"
+                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#ff2e63] hover:text-[#ff2e63] transition text-center block"
               >
                 Get Started
-              </button>
+              </Link>
             </div>
 
             {/* 3. 6 Months (MOST POPULAR) */}
@@ -708,12 +820,12 @@ export default function HomePage() {
                   <li>✓ Priority WhatsApp support</li>
                 </ul>
               </div>
-              <button
-                onClick={() => setShowDemoModal(true)}
-                className="w-full mt-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#e11d48] text-white font-extrabold text-xs shadow-md shadow-[#ff2e63]/30 hover:opacity-95 transition"
+              <Link
+                href="/signup?plan=STANDARD"
+                className="w-full mt-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#e11d48] text-white font-extrabold text-xs shadow-md shadow-[#ff2e63]/30 hover:opacity-95 transition text-center block"
               >
                 Get Started
-              </button>
+              </Link>
             </div>
 
             {/* 4. 1 Year */}
@@ -730,12 +842,12 @@ export default function HomePage() {
                   <li>✓ Dedicated phone support</li>
                 </ul>
               </div>
-              <button
-                onClick={() => setShowDemoModal(true)}
-                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#ff2e63] hover:text-[#ff2e63] transition"
+              <Link
+                href="/signup?plan=PRO&coupon=PRINT50"
+                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#ff2e63] hover:text-[#ff2e63] transition text-center block"
               >
-                Get Started
-              </button>
+                Get 50% OFF (₹249)
+              </Link>
             </div>
 
             {/* 5. Lifetime */}
@@ -755,12 +867,12 @@ export default function HomePage() {
                   <li>✓ VIP priority support</li>
                 </ul>
               </div>
-              <button
-                onClick={() => setShowDemoModal(true)}
-                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#9333ea] hover:text-[#9333ea] transition"
+              <Link
+                href="/signup?plan=LIFETIME&coupon=PRINT50"
+                className="w-full mt-5 py-2.5 rounded-xl border border-slate-300 font-bold text-xs hover:border-[#9333ea] hover:text-[#9333ea] transition text-center block"
               >
-                Get Started
-              </button>
+                Get 50% OFF (₹749)
+              </Link>
             </div>
           </div>
 
@@ -832,13 +944,13 @@ export default function HomePage() {
           </p>
           <div className="pt-4 flex justify-center gap-3">
             <button
-              onClick={() => setShowInquiryModal(true)}
+              onClick={openInquiryModal}
               className="px-6 py-3 rounded-full bg-gradient-to-r from-[#ff2e63] to-[#ff6b35] text-white font-extrabold text-sm shadow-lg hover:opacity-95 transition"
             >
               Agent Program Join Karein
             </button>
             <button
-              onClick={() => setShowInquiryModal(true)}
+              onClick={openInquiryModal}
               className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-sm border border-white/20 transition"
             >
               White Label Inquiry
@@ -894,17 +1006,17 @@ export default function HomePage() {
             2 Minute Me Apni Dukaan Ko Smart Banao
           </h2>
           <p className="text-sm text-[#54595f]">
-            Free demo ke saath shuru karo — apne hi printer par 2 ghante test karo, phir decide karo.
+            Free demo ke saath shuru karo — apne hi printer par 2 din free test karo, phir decide karo.
           </p>
           <div className="pt-3 flex justify-center gap-3 flex-wrap">
-            <button
-              onClick={() => setShowDemoModal(true)}
+            <Link
+              href="/signup?plan=FREE_TRIAL"
               className="px-8 py-3.5 rounded-full bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-extrabold text-sm shadow-xl shadow-[#ff2e63]/30 hover:opacity-95 transition"
             >
               Start Free Demo
-            </button>
+            </Link>
             <button
-              onClick={() => setShowInquiryModal(true)}
+              onClick={openInquiryModal}
               className="px-6 py-3.5 rounded-full bg-white border border-[#111114] text-[#111114] font-bold text-sm hover:bg-[#111114] hover:text-white transition"
             >
               💼 Business Inquiry
@@ -913,98 +1025,96 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 14. FOOTER */}
-      <footer className="bg-[#17171b] text-slate-400 py-10 px-4 border-t border-slate-800 text-xs">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">
-          <div className="flex items-center gap-2 text-white font-bold text-sm">
-            <div className="w-6 h-6 rounded-lg bg-[#ff2e63] flex items-center justify-center text-white">
-              <Printer className="w-3.5 h-3.5" />
+      {/* 14. 3-COLUMN FOOTER */}
+      <footer className="bg-[#17171b] text-slate-400 pt-12 pb-20 px-4 border-t border-slate-800 text-xs">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8 pb-8 border-b border-slate-800">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-white font-black text-base">
+              <div className="w-7 h-7 rounded-lg bg-[#ff2e63] flex items-center justify-center text-white">
+                <Printer className="w-4 h-4" />
+              </div>
+              <span>PrintFlow SaaS</span>
             </div>
-            <span>PrintFlow SaaS — Made in India</span>
+            <p className="text-slate-400 leading-relaxed">
+              India&apos;s Zero-Commission QR Self-Service Printing Platform for Cyber Cafes, Photocopy Shops &amp; Stationery Stores.
+            </p>
           </div>
-          <div>© 2026 PrintFlow. All rights reserved. Zero Commission Print Platform.</div>
-          <div className="flex gap-4">
-            <Link href="/login" className="hover:text-white transition">Shop Login</Link>
-            <Link href="/signup" className="hover:text-white transition">Register Shop</Link>
-            <Link href="/print/sharma-cyber-cafe" className="hover:text-white transition">Customer Scan</Link>
+
+          <div className="space-y-2">
+            <div className="text-white font-black uppercase tracking-wider text-[11px]">Product</div>
+            <div className="flex flex-col gap-1.5">
+              <Link href="/signup" className="hover:text-white transition">Register Print Shop</Link>
+              <Link href="/login" className="hover:text-white transition">Shopkeeper Login</Link>
+              <Link href="/setup-guide" className="hover:text-white transition">8-Step Setup Guide</Link>
+              <Link href="/print/sharma-cyber-cafe" className="hover:text-white transition">Live Customer Scan Demo</Link>
+            </div>
           </div>
+
+          <div className="space-y-2">
+            <div className="text-white font-black uppercase tracking-wider text-[11px]">Legal &amp; Policies</div>
+            <div className="flex flex-col gap-1.5">
+              <Link href="/about" className="hover:text-white transition">About PrintFlow</Link>
+              <Link href="/privacy" className="hover:text-white transition">Privacy Policy (DPDP 2023)</Link>
+              <Link href="/terms" className="hover:text-white transition">Terms of Service</Link>
+              <Link href="/refund" className="hover:text-white transition">Refund &amp; Cancellation</Link>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-white font-black uppercase tracking-wider text-[11px]">Contact &amp; Support</div>
+            <div className="space-y-1.5">
+              <p>Email: support@printflow.in</p>
+              <p>WhatsApp Support: +91 98765 43210</p>
+              <p>Mon–Sat • 9:00 AM – 7:00 PM IST</p>
+              <Link href="/contact" className="inline-block text-[#ffd22e] font-bold hover:underline pt-1">
+                Open Support Form →
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        <div className="max-w-6xl mx-auto pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
+          <div>© 2026 PrintFlow SaaS. Made in India.</div>
+          <div>0% Commission • Direct Razorpay &amp; Counter UPI Settlement</div>
         </div>
       </footer>
 
-      {/* DEMO REQUEST MODAL */}
-      {showDemoModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 text-left shadow-2xl relative border border-[#ece3d2]">
-            <button
-              onClick={() => setShowDemoModal(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 text-sm font-bold"
-            >
-              ✕
-            </button>
+      {/* FLOATING WHATSAPP CHAT WIDGET */}
+      <a
+        href="https://wa.me/919876543210?text=Hi%20PrintFlow%2C%20I%20want%20to%20know%20more%20about%20QR%20auto-print%20for%20my%20shop."
+        target="_blank"
+        rel="noreferrer"
+        className={`fixed ${
+          dpdpAgreed ? "bottom-5" : "bottom-16"
+        } right-4 z-40 px-4 py-2.5 rounded-full bg-[#10b981] hover:bg-[#059669] text-white font-black text-xs shadow-xl flex items-center gap-2 transition`}
+      >
+        <span>💬 Chat on WhatsApp</span>
+      </a>
 
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-8 h-8 rounded-lg bg-[#fff2f5] text-[#ff2e63] flex items-center justify-center font-bold">
-                🎯
-              </div>
-              <h3 className="text-lg font-black text-[#111114]">Request 24-Hour Free Demo</h3>
+      {/* STICKY DPDP ACT 2023 PRIVACY BAR */}
+      {!dpdpAgreed && (
+        <div className="fixed bottom-0 inset-x-0 z-40 bg-[#111114]/95 backdrop-blur-md text-white border-t border-white/10 px-4 py-2.5">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 text-center sm:text-left">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black uppercase text-[10px] shrink-0">
+                DPDP Act 2023 Verified
+              </span>
+              <span className="text-slate-300">
+                100% Privacy: Customer files auto-delete immediately after printing or 10 min expiry.
+              </span>
             </div>
-            <p className="text-xs text-slate-500 mb-4">
-              Apni shop details bharo — demo activate hote hi Shop Token aapke WhatsApp par aayega.
-            </p>
-
-            {demoSuccess ? (
-              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-xl text-center text-xs font-bold space-y-1">
-                <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                <p>Demo Request Received!</p>
-                <p className="text-slate-500 font-normal">Aapka demo pairing code WhatsApp par bhej diya gaya hai.</p>
-              </div>
-            ) : (
-              <form onSubmit={handleDemoSubmit} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Dukaan Ka Naam</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Sharma Cyber & Xerox"
-                    value={demoShop}
-                    onChange={(e) => setDemoShop(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">WhatsApp Number</label>
-                  <input
-                    type="tel"
-                    required
-                    placeholder="e.g. 9876543210"
-                    value={demoMobile}
-                    onChange={(e) => setDemoMobile(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Aapka Printer Model</label>
-                  <select
-                    value={demoPrinter}
-                    onChange={(e) => setDemoPrinter(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none bg-white"
-                  >
-                    <option value="HP">HP (e.g. 1020 Plus, Laser)</option>
-                    <option value="Epson">Epson (e.g. L3150 / L3210 EcoTank)</option>
-                    <option value="Canon">Canon (G2010, imageRUNNER)</option>
-                    <option value="Brother">Brother (L2321D Duplex)</option>
-                    <option value="Other">Other Windows Printer</option>
-                  </select>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-md shadow-[#ff2e63]/30 hover:opacity-95 transition mt-2"
-                >
-                  Activate Free Demo Now
-                </button>
-              </form>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              <Link href="/privacy" className="text-[#ffd22e] font-bold hover:underline">
+                Policy →
+              </Link>
+              <button
+                type="button"
+                onClick={handleDpdpAgree}
+                className="px-3 py-1 rounded-lg bg-[#ff2e63] hover:bg-[#e11d48] text-white font-black"
+              >
+                I Agree ✓
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1038,6 +1148,12 @@ export default function HomePage() {
               </div>
             ) : (
               <form onSubmit={handleInquirySubmit} className="space-y-3">
+                {inqError && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{inqError}</span>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Aapka Naam</label>
                   <input
@@ -1053,10 +1169,13 @@ export default function HomePage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Mobile / WhatsApp</label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    pattern="[6-9][0-9]{9}"
                     required
-                    placeholder="e.g. 9876543210"
+                    placeholder="10-digit e.g. 9876543210"
                     value={inqMobile}
-                    onChange={(e) => setInqMobile(e.target.value)}
+                    onChange={(e) => setInqMobile(e.target.value.replace(/\D/g, "").slice(0, 10))}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
                   />
                 </div>
@@ -1074,9 +1193,10 @@ export default function HomePage() {
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-[#111114] text-white font-black text-xs hover:bg-slate-800 transition mt-2"
+                  disabled={inqSubmitting}
+                  className="w-full py-3 rounded-xl bg-[#111114] text-white font-black text-xs hover:bg-slate-800 disabled:opacity-50 transition mt-2"
                 >
-                  Send Inquiry
+                  {inqSubmitting ? "Sending Inquiry..." : "Send Inquiry"}
                 </button>
               </form>
             )}

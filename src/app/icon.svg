@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="pf-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff2e63" />
+      <stop offset="100%" stop-color="#ff6b35" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#pf-grad)" />
+  <g fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 22V14h24v8" />
+    <path d="M20 42h-4a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4h32a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-4" />
+    <rect x="20" y="34" width="24" height="16" rx="2" fill="#ffffff" stroke="#ffffff" />
+    <line x1="25" y1="40" x2="39" y2="40" stroke="#ff2e63" stroke-width="2.6" />
+    <line x1="25" y1="45" x2="35" y2="45" stroke="#ff2e63" stroke-width="2.6" />
+    <circle cx="44" cy="28" r="1.8" fill="#ffffff" stroke="none" />
+  </g>
+</svg>

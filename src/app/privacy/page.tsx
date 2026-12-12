@@ -1,5 +1,7 @@
 import { LegalShell } from "@/components/LegalShell";
 
+export const dynamic = "force-dynamic";
+
 export default function PrivacyPolicyPage() {
   return (
     <LegalShell

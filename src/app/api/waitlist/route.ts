@@ -37,6 +37,25 @@ export async function POST(request: NextRequest) {
     recordLoginFailure(rateKey);
 
     console.log(`[Waitlist Signup] ${rawEmail}`);
+
+    const webhookUrl = process.env.WAITLIST_WEBHOOK_URL?.trim();
+    if (webhookUrl) {
+      const webhookRes = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: rawEmail }),
+        redirect: "follow",
+      });
+      if (!webhookRes.ok) {
+        const errText = await webhookRes.text().catch(() => "");
+        console.error("[Waitlist Webhook Error]", webhookRes.status, errText);
+        return NextResponse.json(
+          { error: "Unable to save waitlist signup right now. Please try again." },
+          { status: 502 }
+        );
+      }
+    }
+
     void sendEmailNotification({
       to: rawEmail,
       subject: "You're on the PrintFlow Waitlist!",

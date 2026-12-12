@@ -11,6 +11,8 @@ export function LegalShell({
   subtitle: string;
   children: React.ReactNode;
 }) {
+  const isWaitlistMode = process.env.WAITLIST_MODE?.trim().toLowerCase() === "true";
+
   return (
     <div className="min-h-screen bg-[#fffdf8] text-[#111114] flex flex-col justify-between">
       <header className="border-b border-[#ece3d2] bg-white/90 backdrop-blur sticky top-0 z-20">
@@ -22,10 +24,14 @@ export function LegalShell({
             <span className="font-black text-base text-[#111114]">PrintFlow</span>
           </Link>
           <div className="flex items-center gap-3 text-xs font-bold text-slate-600">
-            <Link href="/" className="hover:text-[#ff2e63]">Home</Link>
-            <Link href="/signup" className="px-3 py-1.5 rounded-lg bg-[#ff2e63] text-white font-black">
-              Start Free
+            <Link href="/" className="hover:text-[#ff2e63]">
+              {isWaitlistMode ? "← Back to Waitlist" : "Home"}
             </Link>
+            {!isWaitlistMode && (
+              <Link href="/signup" className="px-3 py-1.5 rounded-lg bg-[#ff2e63] text-white font-black">
+                Start Free
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -44,12 +50,21 @@ export function LegalShell({
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>© 2026 PrintFlow SaaS. All rights reserved.</span>
           <div className="flex flex-wrap gap-4">
-            <Link href="/setup-guide" className="hover:text-white">Setup Guide</Link>
-            <Link href="/about" className="hover:text-white">About</Link>
-            <Link href="/privacy" className="hover:text-white">Privacy Policy</Link>
-            <Link href="/terms" className="hover:text-white">Terms of Service</Link>
-            <Link href="/refund" className="hover:text-white">Refund Policy</Link>
-            <Link href="/contact" className="hover:text-white">Contact Us</Link>
+            {isWaitlistMode ? (
+              <>
+                <Link href="/" className="hover:text-white">Waitlist</Link>
+                <Link href="/privacy" className="hover:text-white">Privacy Policy</Link>
+              </>
+            ) : (
+              <>
+                <Link href="/setup-guide" className="hover:text-white">Setup Guide</Link>
+                <Link href="/about" className="hover:text-white">About</Link>
+                <Link href="/privacy" className="hover:text-white">Privacy Policy</Link>
+                <Link href="/terms" className="hover:text-white">Terms of Service</Link>
+                <Link href="/refund" className="hover:text-white">Refund Policy</Link>
+                <Link href="/contact" className="hover:text-white">Contact Us</Link>
+              </>
+            )}
           </div>
         </div>
       </footer>

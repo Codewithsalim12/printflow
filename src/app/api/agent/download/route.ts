@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
       shop = await JobStore.getShopById(session.shopId);
     }
 
-    const includeExe = request.nextUrl.searchParams.get("mode") === "exe";
+    const includeExe = request.nextUrl.searchParams.get("mode") !== "lite";
     const downloadsDir = path.resolve(process.cwd(), "public/downloads");
     const defaultZipPath = path.resolve(downloadsDir, "printflow-agent.zip");
 
@@ -93,7 +93,7 @@ export async function GET(request: NextRequest) {
         fs.mkdirSync(downloadsDir, { recursive: true });
       }
       execSync(
-        'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\printflow-agent.mjs\',\'agent\\start-agent.bat\',\'agent\\install-autostart.bat\',\'agent\\uninstall-autostart.bat\',\'agent\\run-silent.vbs\',\'agent\\config.json\',\'agent\\bin\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
+        'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\printflow-agent.mjs\',\'agent\\PrintFlow-Agent.exe\',\'agent\\start-agent.bat\',\'agent\\install-autostart.bat\',\'agent\\uninstall-autostart.bat\',\'agent\\run-silent.vbs\',\'agent\\config.json\',\'agent\\bin\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
         { stdio: "ignore" }
       );
     }

@@ -23,6 +23,8 @@ export async function POST(request: NextRequest) {
       initialColorRate,
       couponCode,
       referralCode,
+      acceptedTerms,
+      windowsPcConfirmed,
     } = body;
 
     const cleanShopName = String(shopName || "").trim();
@@ -64,6 +66,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (acceptedTerms !== true) {
+      return NextResponse.json(
+        { error: "You must accept the Terms of Service & Privacy Policy (DPDP Act 2023) to continue." },
+        { status: 400 }
+      );
+    }
+
+    if (windowsPcConfirmed !== true) {
+      return NextResponse.json(
+        { error: "Please confirm that you have a Windows PC/laptop for the PrintFlow Printer Agent." },
+        { status: 400 }
+      );
+    }
+
+    const consentIp =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip")?.trim() ||
+      "unknown";
+
     let bwNum: number | undefined;
     if (initialBwRate !== undefined && initialBwRate !== null && String(initialBwRate).trim() !== "") {
       bwNum = Number(initialBwRate);
@@ -100,6 +121,10 @@ export async function POST(request: NextRequest) {
       initialColorRate: colorNum,
       couponCode: cleanCouponCode,
       referralCode: cleanReferralCode,
+      acceptedTerms: true,
+      windowsPcConfirmed: true,
+      consentIp,
+      consentVersion: "2026-v1",
     });
 
     void notifyShopWelcome({

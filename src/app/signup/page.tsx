@@ -123,6 +123,8 @@ function ShopSignupContent() {
           plan,
           couponCode: effectiveCoupon,
           referralCode: referralCode.trim().toUpperCase(),
+          acceptedTerms,
+          windowsPcConfirmed,
         }),
       });
 

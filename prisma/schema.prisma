@@ -30,6 +30,8 @@ model Shop {
   razorpayWebhookSecretEnc String?
   referredByCode           String?
   couponUsed               String?
+  windowsPcConfirmed       Boolean       @default(false)
+  termsAcceptedAt          DateTime?
   createdAt                DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -48,8 +50,14 @@ model User {
   email        String   @unique
   phone        String?
   passwordHash String
-  role         String   @default("OWNER") // OWNER, OPERATOR
-  createdAt    DateTime @default(now())
+  role              String    @default("OWNER") // OWNER, OPERATOR
+  termsAccepted     Boolean   @default(false)
+  termsAcceptedAt   DateTime?
+  privacyAccepted   Boolean   @default(false)
+  privacyAcceptedAt DateTime?
+  consentVersion    String?
+  consentIp         String?
+  createdAt         DateTime  @default(now())
   updatedAt    DateTime @updatedAt
 }
 

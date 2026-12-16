@@ -15,8 +15,10 @@ set SHORTCUT_PATH=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\PrintF
 powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%SHORTCUT_PATH%'); $s.TargetPath = 'wscript.exe'; $s.Arguments = '\"%VBS_TARGET%\"'; $s.WorkingDirectory = '%SCRIPT_DIR%'; $s.Save()"
 
 if %ERRORLEVEL% equ 0 (
+    taskkill /F /IM PrintFlow-Agent.exe >nul 2>nul
+    wscript.exe "%VBS_TARGET%"
     echo.
-    echo [SUCCESS] PrintFlow Agent will now start automatically whenever this PC turns on!
+    echo [SUCCESS] PrintFlow Agent is now running in the background and will auto-start on boot!
     echo Zero manual clicks needed by shopkeeper in the morning.
 ) else (
     echo [ERROR] Failed to create startup shortcut.

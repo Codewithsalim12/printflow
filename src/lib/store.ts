@@ -425,6 +425,10 @@ export class JobStore {
     initialColorRate?: number;
     couponCode?: string;
     referralCode?: string;
+    acceptedTerms?: boolean;
+    windowsPcConfirmed?: boolean;
+    consentIp?: string;
+    consentVersion?: string;
   }): Promise<{ shop: DemoShopData; user: InMemoryUser; requiresPayment: boolean; checkoutAmount: number }> {
     const emailNormalized = input.email.trim().toLowerCase();
 
@@ -536,6 +540,7 @@ export class JobStore {
     };
 
     if (!shouldUseMockDb()) {
+      const consentTimestamp = input.acceptedTerms ? new Date() : null;
       await prisma.shop.create({
         data: {
           id: shopId,
@@ -554,6 +559,8 @@ export class JobStore {
           inkStatus: "READY",
           couponUsed: calc.couponApplied || null,
           referredByCode: newShop.referredByCode || null,
+          windowsPcConfirmed: Boolean(input.windowsPcConfirmed),
+          termsAcceptedAt: consentTimestamp,
           pricingRules: {
             create: initialRules,
           },
@@ -574,6 +581,12 @@ export class JobStore {
               phone: newUser.phone,
               passwordHash,
               role: "OWNER",
+              termsAccepted: Boolean(input.acceptedTerms),
+              termsAcceptedAt: consentTimestamp,
+              privacyAccepted: Boolean(input.acceptedTerms),
+              privacyAcceptedAt: consentTimestamp,
+              consentVersion: input.consentVersion || "2026-v1",
+              consentIp: input.consentIp || null,
             },
           },
         },

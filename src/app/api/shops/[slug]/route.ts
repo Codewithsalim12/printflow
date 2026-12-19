@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { JobStore } from "@/lib/store";
+import { JobStore, isShopSubscriptionActive } from "@/lib/store";
 
 export async function GET(
   request: NextRequest,
@@ -13,7 +13,10 @@ export async function GET(
       return NextResponse.json({ error: "Shop not found" }, { status: 404 });
     }
 
-    const publicShop: Partial<typeof shop> = { ...shop };
+    const publicShop: Partial<typeof shop> & { subscriptionActive?: boolean; subscriptionReason?: string } = { ...shop };
+    const sub = isShopSubscriptionActive(shop);
+    publicShop.subscriptionActive = sub.active;
+    if (!sub.active) publicShop.subscriptionReason = sub.reason;
     delete publicShop.apiToken;
     delete publicShop.razorpayKeyId;
     delete publicShop.razorpayKeySecretMasked;

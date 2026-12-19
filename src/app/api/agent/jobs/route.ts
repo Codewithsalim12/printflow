@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { JobStore } from "@/lib/store";
+import { JobStore, isShopSubscriptionActive } from "@/lib/store";
 
 export async function GET(request: NextRequest) {
   try {
@@ -17,6 +17,25 @@ export async function GET(request: NextRequest) {
         { error: "Unauthorized. Invalid agent pairing token or Shop ID." },
         { status: 401 }
       );
+    }
+
+    // Record real-time agent heartbeat
+    const machineName = request.headers.get("x-agent-machine") || searchParams.get("machine") || undefined;
+    const agentVersion = request.headers.get("x-agent-version") || undefined;
+    await JobStore.recordAgentHeartbeat(shop.id, machineName, agentVersion);
+
+    // Stop printing as soon as demo or subscription expires
+    const sub = isShopSubscriptionActive(shop);
+    if (!sub.active) {
+      return NextResponse.json({
+        success: true,
+        shopId: shop.id,
+        shopName: shop.name,
+        subscriptionExpired: true,
+        message: sub.reason || "Shop subscription expired; printing paused.",
+        pendingCount: 0,
+        jobs: [],
+      });
     }
 
     // Get jobs that are in QUEUED state for this specific shop

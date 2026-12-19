@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { JobStore } from "@/lib/store";
+import { JobStore, isShopSubscriptionActive } from "@/lib/store";
 import { getSessionFromRequest } from "@/lib/auth";
 import { PAPER_SIZES } from "@/lib/pricing";
 
 const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
+const RAZORPAY_KEY_ID_REGEX = /^rzp_(live|test)_[A-Za-z0-9]+$/;
+const INDIAN_PHONE_REGEX = /^[6-9]\d{9}$/;
+const ALLOWED_PAYMENT_MODES = ["BOTH", "ONLINE_ONLY", "COUNTER_ONLY"] as const;
 
 export async function GET(
   request: NextRequest,
@@ -19,6 +22,7 @@ export async function GET(
 
     const session = getSessionFromRequest(request);
     const isOwner = Boolean(session && session.shopSlug === slug);
+    const sub = isShopSubscriptionActive(shop);
 
     return NextResponse.json({
       success: true,
@@ -28,9 +32,17 @@ export async function GET(
         slug: shop.slug,
         upiId: shop.upiId || (slug === "sharma-cyber-cafe" ? "sharma.cyber@upi" : ""),
         isOpen: shop.isOpen ?? true,
+        subscriptionActive: sub.active,
+        subscriptionReason: sub.active ? undefined : sub.reason,
         inkStatus: shop.inkStatus || "READY",
         noticeMessage: shop.noticeMessage || "",
         logoUrl: shop.logoUrl || "",
+        phone: shop.phone || "",
+        address: shop.address || "",
+        paymentMode: shop.paymentMode || "BOTH",
+        agentConnected: Boolean(shop.agentConnected),
+        agentLastSeenAt: shop.agentLastSeenAt || null,
+        agentMachineName: shop.agentMachineName || null,
         defaultBwPrinter: shop.defaultBwPrinter || "",
         defaultColorPrinter: shop.defaultColorPrinter || "",
         pricingRules: shop.pricingRules,
@@ -68,11 +80,14 @@ export async function POST(
     const body = await request.json();
     const {
       name,
+      phone,
+      address,
       upiId,
       isOpen,
       inkStatus,
       noticeMessage,
       logoUrl,
+      paymentMode,
       razorpayKeyId,
       razorpayKeySecret,
       razorpayWebhookSecret,
@@ -144,6 +159,80 @@ export async function POST(
       }
     }
 
+    let sanitizedPhone: string | undefined;
+    if (phone !== undefined) {
+      const cleanPhone = String(phone).replace(/\D/g, "").slice(-10);
+      if (cleanPhone.length > 0 && !INDIAN_PHONE_REGEX.test(cleanPhone)) {
+        return NextResponse.json(
+          { error: "Please enter a valid 10-digit Indian mobile number." },
+          { status: 400 }
+        );
+      }
+      if (cleanPhone.length === 10) {
+        sanitizedPhone = cleanPhone;
+      }
+    }
+
+    const sanitizedAddress =
+      typeof address === "string" ? address.trim().slice(0, 200) : undefined;
+
+    let sanitizedPaymentMode: "BOTH" | "ONLINE_ONLY" | "COUNTER_ONLY" | undefined;
+    if (paymentMode !== undefined) {
+      if (!ALLOWED_PAYMENT_MODES.includes(paymentMode)) {
+        return NextResponse.json({ error: "Invalid payment mode." }, { status: 400 });
+      }
+      sanitizedPaymentMode = paymentMode;
+    }
+
+    const currentShop = await JobStore.getShop(slug);
+    if (!currentShop) {
+      return NextResponse.json({ error: "Shop not found" }, { status: 404 });
+    }
+
+    if (!clearRazorpayKeys && typeof razorpayKeyId === "string" && razorpayKeyId.trim().length > 0) {
+      const cleanKeyId = razorpayKeyId.trim();
+      if (!RAZORPAY_KEY_ID_REGEX.test(cleanKeyId)) {
+        return NextResponse.json(
+          { error: "Razorpay Key ID must start with rzp_live_ or rzp_test_." },
+          { status: 400 }
+        );
+      }
+      const isChangingKeyId = cleanKeyId !== (currentShop.razorpayKeyId || "");
+      const hasNewSecret =
+        typeof razorpayKeySecret === "string" &&
+        razorpayKeySecret.trim().length > 0 &&
+        !razorpayKeySecret.includes("••");
+      if (isChangingKeyId && !hasNewSecret) {
+        return NextResponse.json(
+          { error: "Please enter your Razorpay Key Secret when adding or changing Key ID." },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (sanitizedPaymentMode === "ONLINE_ONLY") {
+      const nextUpi = upiId !== undefined ? String(upiId).trim() : currentShop.upiId || "";
+      const nextHasRzp =
+        clearRazorpayKeys === true
+          ? false
+          : Boolean(
+              (typeof razorpayKeyId === "string" ? razorpayKeyId.trim() : currentShop.razorpayKeyId) &&
+                (currentShop.hasRazorpayKeys ||
+                  (typeof razorpayKeySecret === "string" &&
+                    razorpayKeySecret.trim().length > 0 &&
+                    !razorpayKeySecret.includes("••")))
+            );
+      if (!nextUpi && !nextHasRzp) {
+        return NextResponse.json(
+          {
+            error:
+              "Connect Razorpay keys or enter a Shop UPI ID before switching to Online Only mode.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     if (typeof logoUrl === "string" && logoUrl.length > 400_000) {
       return NextResponse.json(
         { error: "Shop logo is too large (max ~300KB image)." },
@@ -166,11 +255,14 @@ export async function POST(
 
     const updated = await JobStore.updateShopSettings(slug, {
       name,
+      phone: sanitizedPhone,
+      address: sanitizedAddress,
       upiId,
       isOpen: typeof isOpen === "boolean" ? isOpen : undefined,
       inkStatus: sanitizedInkStatus,
       noticeMessage: typeof noticeMessage === "string" ? noticeMessage.slice(0, 240) : undefined,
       logoUrl: typeof logoUrl === "string" ? logoUrl : undefined,
+      paymentMode: sanitizedPaymentMode,
       razorpayKeyId: typeof razorpayKeyId === "string" ? razorpayKeyId : undefined,
       razorpayKeySecret: typeof razorpayKeySecret === "string" ? razorpayKeySecret : undefined,
       razorpayWebhookSecret: sanitizedWebhookSecret,

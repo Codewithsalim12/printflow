@@ -28,6 +28,10 @@ model Shop {
   razorpayKeyId            String?
   razorpayKeySecretEnc     String?
   razorpayWebhookSecretEnc String?
+  paymentMode              String        @default("BOTH") // BOTH, ONLINE_ONLY, COUNTER_ONLY
+  agentLastSeenAt          DateTime?
+  agentMachineName         String?
+  agentVersion             String?
   referredByCode           String?
   couponUsed               String?
   windowsPcConfirmed       Boolean       @default(false)

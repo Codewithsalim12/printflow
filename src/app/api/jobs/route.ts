@@ -103,6 +103,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Print shop not found" }, { status: 404 });
     }
 
+    if (shop.paymentMode === "COUNTER_ONLY" && paymentMethod !== "PAY_AT_COUNTER") {
+      return NextResponse.json(
+        { error: "This shop currently accepts Counter Cash payments only." },
+        { status: 400 }
+      );
+    }
+
+    if (shop.paymentMode === "ONLINE_ONLY" && paymentMethod === "PAY_AT_COUNTER") {
+      return NextResponse.json(
+        { error: "This shop accepts Online Payments only." },
+        { status: 400 }
+      );
+    }
+
     if (shop.isOpen === false) {
       return NextResponse.json(
         { error: "Shop is currently closed and not accepting new print orders right now." },

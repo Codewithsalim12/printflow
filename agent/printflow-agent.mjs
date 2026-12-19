@@ -5,6 +5,7 @@
 // ============================================================
 
 import fs from "fs";
+import os from "os";
 import path from "path";
 import http from "http";
 import https from "https";
@@ -137,6 +138,8 @@ async function discoverAndSyncPrinters() {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${CONFIG.agentToken}`,
+        "x-agent-machine": os.hostname(),
+        "x-agent-version": "2.0",
       },
       body: JSON.stringify({
         shopId: CONFIG.shopId,
@@ -186,6 +189,8 @@ async function updateJobStatus(jobId, status, failureReason = null) {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${CONFIG.agentToken}`,
+        "x-agent-machine": os.hostname(),
+        "x-agent-version": "2.0",
       },
       body: JSON.stringify({ status, failureReason }),
     });
@@ -350,7 +355,12 @@ async function processJob(job) {
 async function pollQueue() {
   try {
     const url = `${CONFIG.apiUrl}/api/agent/jobs?token=${CONFIG.agentToken}`;
-    const res = await fetch(url);
+    const res = await fetch(url, {
+      headers: {
+        "x-agent-machine": os.hostname(),
+        "x-agent-version": "2.0",
+      },
+    });
     if (res.ok) {
       const data = await res.json();
       if (data.defaultBwPrinter) defaultBwPrinter = data.defaultBwPrinter;

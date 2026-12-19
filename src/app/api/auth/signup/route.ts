@@ -166,7 +166,8 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to register shop";
-    const status = message.includes("already exists") ? 409 : 500;
+    const status =
+      message.includes("already exists") || message.includes("already been taken") ? 409 : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

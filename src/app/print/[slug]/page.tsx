@@ -64,6 +64,10 @@ interface ShopInfo {
   inkStatus?: string;
   noticeMessage?: string;
   logoUrl?: string;
+  hasRazorpayKeys?: boolean;
+  paymentMode?: "BOTH" | "ONLINE_ONLY" | "COUNTER_ONLY";
+  subscriptionActive?: boolean;
+  subscriptionReason?: string;
   pricingRules: {
     paperSize: string;
     isColor: boolean;
@@ -160,6 +164,8 @@ function CustomerPrintPortalContent({
       if (res.ok) {
         const data = await res.json();
         setShop(data.shop);
+        if (data.shop?.paymentMode === "ONLINE_ONLY") setPaymentMethod("UPI");
+        if (data.shop?.paymentMode === "COUNTER_ONLY") setPaymentMethod("PAY_AT_COUNTER");
       }
     } catch (err) {
       console.error("Failed to load shop:", err);
@@ -175,6 +181,8 @@ function CustomerPrintPortalContent({
       .then((data) => {
         if (active && data?.shop) {
           setShop(data.shop);
+          if (data.shop.paymentMode === "ONLINE_ONLY") setPaymentMethod("UPI");
+          if (data.shop.paymentMode === "COUNTER_ONLY") setPaymentMethod("PAY_AT_COUNTER");
         }
       })
       .catch((err) => {
@@ -773,6 +781,7 @@ function CustomerPrintPortalContent({
   }
 
   const isShopClosed = shop.isOpen === false;
+  const isSubscriptionPaused = shop.subscriptionActive === false;
   const inkStatus = shop.inkStatus || "READY";
 
   return (
@@ -805,22 +814,22 @@ function CustomerPrintPortalContent({
             </div>
             <span
               className={`text-[10px] font-black px-2.5 py-1 rounded-full border shrink-0 flex items-center gap-1 ${
-                isShopClosed
+                isShopClosed || isSubscriptionPaused
                   ? "bg-red-950/60 border-red-200/40 text-red-100"
                   : "bg-white/25 border-white/30 text-white"
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  isShopClosed ? "bg-red-400" : "bg-[#10b981] animate-pulse"
+                  isShopClosed || isSubscriptionPaused ? "bg-red-400" : "bg-[#10b981] animate-pulse"
                 }`}
               />
-              {isShopClosed ? "Closed" : "Open"}
+              {isShopClosed ? "Closed" : isSubscriptionPaused ? "Paused" : "Open"}
             </span>
           </div>
 
           {/* Stepper Navigation */}
-          {!primaryJob && !isShopClosed && (
+          {!primaryJob && !isShopClosed && !isSubscriptionPaused && (
             <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-white/25 text-center text-[11px] font-bold">
               <div
                 className={`py-1.5 rounded-lg transition ${
@@ -877,7 +886,32 @@ function CustomerPrintPortalContent({
 
         {/* Body Content */}
         <div className="p-4 sm:p-5">
-          {isShopClosed ? (
+          {isSubscriptionPaused ? (
+            <div className="py-10 px-4 text-center space-y-4">
+              <div className="w-16 h-16 rounded-full bg-amber-50 border-2 border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
+                <AlertTriangle className="w-8 h-8" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-[#111114]">
+                  Printing Temporarily Paused
+                </h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {shop.subscriptionReason || "This shop's plan/demo has expired. Please contact the shopkeeper at the counter."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadingShop(true);
+                  loadShop();
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Check Again</span>
+              </button>
+            </div>
+          ) : isShopClosed ? (
             <div className="py-10 px-4 text-center space-y-4">
               <div className="w-16 h-16 rounded-full bg-red-50 border-2 border-red-200 text-red-600 flex items-center justify-center mx-auto">
                 <Clock className="w-8 h-8" />
@@ -966,24 +1000,32 @@ function CustomerPrintPortalContent({
                       )}
 
                       <div className="space-y-2">
-                        <button
-                          type="button"
-                          onClick={handlePayWithRazorpay}
-                          disabled={payingRazorpay}
-                          className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-2"
-                        >
-                          {payingRazorpay ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                              <span>Opening Secure Payment Gateway...</span>
-                            </>
-                          ) : (
-                            <>
-                              <CreditCard className="w-4 h-4" />
-                              <span>Pay with Razorpay Gateway (UPI / Cards)</span>
-                            </>
-                          )}
-                        </button>
+                        {shop.hasRazorpayKeys && (
+                          <button
+                            type="button"
+                            onClick={handlePayWithRazorpay}
+                            disabled={payingRazorpay}
+                            className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-2"
+                          >
+                            {payingRazorpay ? (
+                              <>
+                                <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                                <span>Opening Secure Payment Gateway...</span>
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="w-4 h-4" />
+                                <span>Pay with Razorpay Gateway (UPI / Cards)</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+
+                        {!shop.hasRazorpayKeys && !shop.upiId && (
+                          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
+                            Online gateway is not configured by this shop yet. Please pay at the counter.
+                          </div>
+                        )}
 
                         {shop.upiId && (
                           <a
@@ -1639,31 +1681,35 @@ function CustomerPrintPortalContent({
                 <label className="block text-xs font-black uppercase text-[#111114] mb-1.5">
                   Payment Mode
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod("PAY_AT_COUNTER")}
-                    className={`p-2.5 rounded-xl text-left border-2 transition ${
-                      paymentMethod === "PAY_AT_COUNTER"
-                        ? "border-[#ff2e63] bg-[#fff2f5] text-[#111114]"
-                        : "border-[#ece3d2] bg-white text-slate-600"
-                    }`}
-                  >
-                    <div className="text-xs font-bold">Pay at Counter</div>
-                    <div className="text-[10px] text-slate-500">Cash ya Dukaan QR</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod("UPI")}
-                    className={`p-2.5 rounded-xl text-left border-2 transition ${
-                      paymentMethod === "UPI"
-                        ? "border-[#ff2e63] bg-[#fff2f5] text-[#111114]"
-                        : "border-[#ece3d2] bg-white text-slate-600"
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-[#ff2e63]">Instant UPI</div>
-                    <div className="text-[10px] text-slate-500">Auto-Print Directly</div>
-                  </button>
+                <div className={`grid gap-2 ${shop.paymentMode === "COUNTER_ONLY" || shop.paymentMode === "ONLINE_ONLY" ? "grid-cols-1" : "grid-cols-2"}`}>
+                  {shop.paymentMode !== "ONLINE_ONLY" && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod("PAY_AT_COUNTER")}
+                      className={`p-2.5 rounded-xl text-left border-2 transition ${
+                        paymentMethod === "PAY_AT_COUNTER"
+                          ? "border-[#ff2e63] bg-[#fff2f5] text-[#111114]"
+                          : "border-[#ece3d2] bg-white text-slate-600"
+                      }`}
+                    >
+                      <div className="text-xs font-bold">Pay at Counter</div>
+                      <div className="text-[10px] text-slate-500">Cash ya Dukaan QR</div>
+                    </button>
+                  )}
+                  {shop.paymentMode !== "COUNTER_ONLY" && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod("UPI")}
+                      className={`p-2.5 rounded-xl text-left border-2 transition ${
+                        paymentMethod === "UPI"
+                          ? "border-[#ff2e63] bg-[#fff2f5] text-[#111114]"
+                          : "border-[#ece3d2] bg-white text-slate-600"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-[#ff2e63]">Instant UPI / Online</div>
+                      <div className="text-[10px] text-slate-500">Auto-Print Directly</div>
+                    </button>
+                  )}
                 </div>
               </div>
 

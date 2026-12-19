@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Printer,
   Lock,
@@ -19,8 +19,11 @@ import {
   ArrowLeft,
 } from "lucide-react";
 
-export default function ShopLoginPage() {
+function ShopLoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const sessionExpired = searchParams.get("reason") === "session_expired";
+
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -37,6 +40,23 @@ export default function ShopLoginPage() {
   const [resetDevHint, setResetDevHint] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState("");
+
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.authenticated && data.shop) {
+          if (data.shop.status === "PENDING_PAYMENT") {
+            router.replace(
+              `/setup-payment/${encodeURIComponent(data.shop.id)}?plan=${data.shop.plan || "BASIC"}`
+            );
+          } else {
+            router.replace("/dashboard");
+          }
+        }
+      })
+      .catch(() => {});
+  }, [router]);
 
   const performLogin = async (loginId: string, loginPass: string) => {
     setLoading(true);
@@ -176,6 +196,13 @@ export default function ShopLoginPage() {
               Apne Email ya Shop ID se login karein aur counter queue manage karein
             </p>
           </div>
+
+          {sessionExpired && !error && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>Your session expired for security. Please log in again to continue.</span>
+            </div>
+          )}
 
           {error && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
@@ -426,5 +453,19 @@ export default function ShopLoginPage() {
         <Link href="/contact" className="hover:text-slate-600">Contact</Link>
       </footer>
     </div>
+  );
+}
+
+export default function ShopLoginPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="min-h-screen bg-[#fffdf8] flex items-center justify-center text-xs font-bold text-slate-500">
+          Loading login...
+        </div>
+      }
+    >
+      <ShopLoginContent />
+    </React.Suspense>
   );
 }

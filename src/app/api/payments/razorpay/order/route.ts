@@ -36,6 +36,18 @@ export async function POST(request: NextRequest) {
     const primaryJob = jobs[0];
     const totalAmount = jobs.reduce((sum, j) => sum + j.totalAmount, 0);
     const shopCredentials = await JobStore.getShopGatewayCredentials(primaryJob.shopId);
+    const allowDevMock =
+      process.env.NODE_ENV !== "production" && process.env.ALLOW_MOCK_PAYMENTS === "true";
+
+    if (!shopCredentials && !allowDevMock) {
+      return NextResponse.json(
+        {
+          error:
+            "This shopkeeper has not connected their Razorpay merchant keys yet. Please pay via Direct UPI or Counter Cash.",
+        },
+        { status: 400 }
+      );
+    }
 
     const order = await createRazorpayOrder({
       amountInRupees: totalAmount,

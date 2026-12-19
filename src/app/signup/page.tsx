@@ -23,6 +23,8 @@ import {
   Eye,
   EyeOff,
   Monitor,
+  Copy,
+  Check,
 } from "lucide-react";
 import { PLAN_CATALOG, calculatePlanCheckoutAmount } from "@/lib/plans";
 
@@ -56,6 +58,7 @@ function ShopSignupContent() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const [createdShop, setCreatedShop] = useState<{
     id: string;
@@ -198,13 +201,43 @@ function ShopSignupContent() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left bg-[#fff9ec] border border-[#ece3d2] rounded-2xl p-4 text-xs">
-              <div>
-                <div className="text-[10px] font-bold uppercase text-slate-500">Your Shop ID</div>
-                <div className="font-mono font-black text-sm text-[#ff2e63] mt-0.5">{createdShop.id}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Your Shop ID</div>
+                  <div className="font-mono font-black text-sm text-[#ff2e63] mt-0.5">{createdShop.id}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(createdShop.id);
+                    setCopiedField("id");
+                    setTimeout(() => setCopiedField(null), 1500);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#ece3d2] text-[11px] font-bold flex items-center gap-1"
+                >
+                  {copiedField === "id" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedField === "id" ? "Copied" : "Copy"}</span>
+                </button>
               </div>
-              <div>
-                <div className="text-[10px] font-bold uppercase text-slate-500">Counter Code</div>
-                <div className="font-mono font-black text-sm text-[#111114] mt-0.5">{createdShop.counterCode}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Counter Code</div>
+                  <div className="font-mono font-black text-sm text-[#111114] mt-0.5">{createdShop.counterCode}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(
+                      `Shop ID: ${createdShop.id}\nEmail: ${email}\nPassword: ${password}\nCounter Code: ${createdShop.counterCode}`
+                    );
+                    setCopiedField("both");
+                    setTimeout(() => setCopiedField(null), 1800);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#111114] text-white text-[11px] font-bold flex items-center gap-1"
+                >
+                  {copiedField === "both" ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedField === "both" ? "Copied All" : "Copy All"}</span>
+                </button>
               </div>
               <div className="sm:col-span-2 pt-2 border-t border-[#ece3d2]">
                 <div className="text-[10px] font-bold uppercase text-slate-500">Customer QR Portal Link</div>

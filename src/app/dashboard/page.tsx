@@ -28,13 +28,47 @@ import {
   Lock,
   ShieldCheck,
   Sparkles,
-  XCircle,
-  Search,
   Menu,
   X,
+  Search,
+  Ban,
   AlertCircle,
+  ExternalLink,
+  Trash2,
+  HelpCircle,
+  ChevronDown,
+  Home,
+  Wifi,
+  WifiOff,
+  Crown,
+  Tag,
 } from "lucide-react";
 import { countPagesInRange } from "@/lib/pricing";
+
+type DashboardTab =
+  | "overview"
+  | "queue"
+  | "reports"
+  | "payments"
+  | "pricing"
+  | "settings"
+  | "qr"
+  | "billing"
+  | "account"
+  | "support";
+
+const TAB_LABELS: Record<DashboardTab, string> = {
+  overview: "Overview",
+  queue: "Live Print Queue",
+  reports: "Reports & Daybook",
+  payments: "Payment Setup",
+  pricing: "Set Price",
+  settings: "Shop Settings",
+  qr: "QR & Downloads",
+  billing: "Plan & Billing",
+  account: "Account & Security",
+  support: "Help & Support",
+};
 
 interface PrintJob {
   id: string;
@@ -74,6 +108,9 @@ interface ShopPayload {
   apiToken?: string;
   counterCode?: string;
   ownerName?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
   name?: string;
   status?: string;
   plan?: string;
@@ -83,69 +120,109 @@ interface ShopPayload {
   inkStatus?: string;
   noticeMessage?: string;
   logoUrl?: string;
+  paymentMode?: "BOTH" | "ONLINE_ONLY" | "COUNTER_ONLY";
   razorpayKeyId?: string;
   razorpayKeySecretMasked?: string;
   hasRazorpayKeys?: boolean;
   hasWebhookSecret?: boolean;
+  agentConnected?: boolean;
+  agentLastSeenAt?: string | null;
+  agentMachineName?: string | null;
   defaultBwPrinter?: string;
   defaultColorPrinter?: string;
   printers?: PrinterItem[];
   pricingRules?: PricingRuleItem[];
 }
 
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good Morning";
+  if (hour < 17) return "Good Afternoon";
+  return "Good Evening";
+}
+
+function formatCountdown(ms: number): string {
+  if (ms <= 0) return "00:00:00";
+  const totalSec = Math.floor(ms / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hrs = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (days > 0) return `${days}d ${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+}
+
 export default function ShopkeeperDashboard() {
   const router = useRouter();
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState<"queue" | "reports" | "settings">("queue");
+  const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const [reportRange, setReportRange] = useState<"today" | "7d" | "all">("today");
   const [jobs, setJobs] = useState<PrintJob[]>([]);
   const [loading, setLoading] = useState(true);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [queueSearch, setQueueSearch] = useState("");
   const [queueStatusFilter, setQueueStatusFilter] = useState<string>("ALL");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
-  const [confirmClearRazorpay, setConfirmClearRazorpay] = useState(false);
-  const [showStandee, setShowStandee] = useState(false);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedShopId, setCopiedShopId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [copiedSiteUrl, setCopiedSiteUrl] = useState(false);
+
   const [qrLoading, setQrLoading] = useState(true);
   const [qrError, setQrError] = useState(false);
   const [qrRetryKey, setQrRetryKey] = useState(0);
-  const [showAgentModal, setShowAgentModal] = useState(false);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [printers, setPrinters] = useState<PrinterItem[]>([]);
 
   // Authenticated Shop Context
-  const [shopId, setShopId] = useState("shop_sharma_001");
-  const [shopSlug, setShopSlug] = useState("sharma-cyber-cafe");
-  const [agentToken, setAgentToken] = useState("agent_sharma_cyber_live_token_99x");
-  const [counterCode, setCounterCode] = useState("7890");
-  const [ownerName, setOwnerName] = useState("Rakesh Sharma");
-  const [shopPlan, setShopPlan] = useState("PRO");
+  const [shopId, setShopId] = useState("");
+  const [shopSlug, setShopSlug] = useState("");
+  const [agentToken, setAgentToken] = useState("");
+  const [counterCode, setCounterCode] = useState("1234");
+  const [ownerName, setOwnerName] = useState("Shop Owner");
+  const [shopEmail, setShopEmail] = useState("");
+  const [shopPlan, setShopPlan] = useState("FREE_TRIAL");
   const [subscriptionExpiresAt, setSubscriptionExpiresAt] = useState<string | undefined>(undefined);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  // Agent Heartbeat State
+  const [printers, setPrinters] = useState<PrinterItem[]>([]);
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [agentLastSeenAt, setAgentLastSeenAt] = useState<string | null>(null);
+  const [agentMachineName, setAgentMachineName] = useState<string | null>(null);
+  const [disconnectingAgent, setDisconnectingAgent] = useState(false);
 
   // Shop Settings State
-  const [shopName, setShopName] = useState("Sharma Cyber Cafe & Xerox Center");
+  const [shopName, setShopName] = useState("");
+  const [shopPhone, setShopPhone] = useState("");
+  const [shopAddress, setShopAddress] = useState("");
   const [shopUpiId, setShopUpiId] = useState("");
   const [shopIsOpen, setShopIsOpen] = useState(true);
   const [togglingShopOpen, setTogglingShopOpen] = useState(false);
   const [inkStatus, setInkStatus] = useState("READY");
   const [noticeMessage, setNoticeMessage] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [defaultBwPrinter, setDefaultBwPrinter] = useState("");
+  const [defaultColorPrinter, setDefaultColorPrinter] = useState("");
+
+  // Payment Setup State
+  const [paymentMode, setPaymentMode] = useState<"BOTH" | "ONLINE_ONLY" | "COUNTER_ONLY">("BOTH");
   const [razorpayKeyId, setRazorpayKeyId] = useState("");
   const [razorpayKeySecret, setRazorpayKeySecret] = useState("");
   const [razorpayWebhookSecret, setRazorpayWebhookSecret] = useState("");
   const [hasRazorpayKeys, setHasRazorpayKeys] = useState(false);
   const [hasWebhookSecret, setHasWebhookSecret] = useState(false);
-  const [defaultBwPrinter, setDefaultBwPrinter] = useState("");
-  const [defaultColorPrinter, setDefaultColorPrinter] = useState("");
+  const [confirmClearKeys, setConfirmClearKeys] = useState(false);
+  const [showRazorpayGuide, setShowRazorpayGuide] = useState(true);
+  const [showAdvancedWebhook, setShowAdvancedWebhook] = useState(false);
+  const [verifyingKeys, setVerifyingKeys] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Password Change State
-  const [currentPass, setCurrentPass] = useState("");
-  const [newPass, setNewPass] = useState("");
-  const [confirmPass, setConfirmPass] = useState("");
-  const [changingPass, setChangingPass] = useState(false);
-  const [passMessage, setPassMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  // Pricing State
   const [rates, setRates] = useState({
     bwSingle: 2.0,
     bwDuplex: 3.0,
@@ -158,7 +235,29 @@ export default function ShopkeeperDashboard() {
     minOrder: 2.0,
   });
   const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsSuccess, setSettingsSuccess] = useState(false);
+
+  // Password Change & Account Deletion State
+  const [currentPass, setCurrentPass] = useState("");
+  const [newPass, setNewPass] = useState("");
+  const [confirmPass, setConfirmPass] = useState("");
+  const [changingPass, setChangingPass] = useState(false);
+  const [passMessage, setPassMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const [delConfirmText, setDelConfirmText] = useState("");
+  const [delPassword, setDelPassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [accountDeleted, setAccountDeleted] = useState(false);
+
+  const showToast = useCallback((type: "ok" | "err", text: string) => {
+    setToast({ type, text });
+    setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 3500);
+  }, []);
+
+  const redirectToExpiredLogin = useCallback(() => {
+    router.replace("/login?reason=session_expired");
+  }, [router]);
 
   const applyShopPayload = useCallback((shop: ShopPayload, syncFormFields = true) => {
     if (!shop) return;
@@ -167,18 +266,25 @@ export default function ShopkeeperDashboard() {
     if (shop.apiToken) setAgentToken(shop.apiToken);
     if (shop.counterCode) setCounterCode(shop.counterCode);
     if (shop.ownerName) setOwnerName(shop.ownerName);
+    if (shop.email !== undefined) setShopEmail(shop.email || "");
     if (shop.plan) setShopPlan(shop.plan);
     if (shop.subscriptionExpiresAt !== undefined) setSubscriptionExpiresAt(shop.subscriptionExpiresAt);
     if (shop.printers) setPrinters(shop.printers);
+    if (typeof shop.agentConnected === "boolean") setAgentConnected(shop.agentConnected);
+    if (shop.agentLastSeenAt !== undefined) setAgentLastSeenAt(shop.agentLastSeenAt);
+    if (shop.agentMachineName !== undefined) setAgentMachineName(shop.agentMachineName);
 
     if (!syncFormFields) return;
 
     if (typeof shop.isOpen === "boolean") setShopIsOpen(shop.isOpen);
     if (shop.name) setShopName(shop.name);
+    if (shop.phone !== undefined) setShopPhone(shop.phone || "");
+    if (shop.address !== undefined) setShopAddress(shop.address || "");
     if (shop.upiId !== undefined) setShopUpiId(shop.upiId);
     if (shop.inkStatus !== undefined) setInkStatus(shop.inkStatus);
     if (shop.noticeMessage !== undefined) setNoticeMessage(shop.noticeMessage);
     if (shop.logoUrl !== undefined) setLogoUrl(shop.logoUrl);
+    if (shop.paymentMode) setPaymentMode(shop.paymentMode);
     if (shop.razorpayKeyId !== undefined) setRazorpayKeyId(shop.razorpayKeyId);
     if (shop.razorpayKeySecretMasked) setRazorpayKeySecret(shop.razorpayKeySecretMasked);
     if (typeof shop.hasRazorpayKeys === "boolean") setHasRazorpayKeys(shop.hasRazorpayKeys);
@@ -211,193 +317,264 @@ export default function ShopkeeperDashboard() {
     }
   }, []);
 
-  const fetchShopData = useCallback(async (slugToLoad: string, syncFormFields = false) => {
+  const fetchShopData = useCallback(
+    async (slugToLoad: string, syncFormFields = false) => {
+      try {
+        const res = await fetch(`/api/shops/${slugToLoad}/settings`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.shop) applyShopPayload(data.shop, syncFormFields);
+        }
+      } catch {}
+    },
+    [applyShopPayload]
+  );
+
+  const fetchJobs = useCallback(async () => {
     try {
-      const res = await fetch(`/api/shops/${slugToLoad}`);
+      const res = await fetch("/api/jobs");
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
-        if (data.shop) {
-          applyShopPayload(data.shop, syncFormFields);
-        }
+        setJobs(data.jobs || []);
       }
-    } catch {}
-  }, [applyShopPayload]);
+    } catch {
+    } finally {
+      setLoading(false);
+    }
+  }, [redirectToExpiredLogin]);
 
-  const showToast = useCallback((type: "ok" | "err", text: string) => {
-    setToast({ type, text });
-    setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev));
-    }, 4500);
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
 
-  const openStandeeModal = useCallback(() => {
-    setQrLoading(true);
-    setQrError(false);
-    setShowStandee(true);
-  }, []);
+  useEffect(() => {
+    let mounted = true;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    async function initDashboard() {
+      try {
+        const res = await fetch("/api/auth/me");
+        if (res.status === 401) {
+          redirectToExpiredLogin();
+          return;
+        }
+        if (!res.ok) {
+          router.replace("/login");
+          return;
+        }
+        const data = await res.json();
+        if (!data.authenticated || !data.shop) {
+          redirectToExpiredLogin();
+          return;
+        }
+        if (data.shop.status === "PENDING_PAYMENT") {
+          router.replace(
+            `/setup-payment/${encodeURIComponent(data.shop.id)}?plan=${data.shop.plan || "BASIC"}`
+          );
+          return;
+        }
+
+        if (!mounted) return;
+        applyShopPayload(data.shop, true);
+        setCheckingAuth(false);
+        await fetchJobs();
+
+        const activeSlug = data.shop.slug;
+        interval = setInterval(() => {
+          fetchJobs();
+          fetchShopData(activeSlug, false);
+        }, 3000);
+      } catch {
+        router.replace("/login");
+      }
+    }
+
+    initDashboard();
+    return () => {
+      mounted = false;
+      if (interval) clearInterval(interval);
+    };
+  }, [router, applyShopPayload, fetchJobs, fetchShopData, redirectToExpiredLogin]);
+
+  const patchSettings = async (payload: Record<string, unknown>, successMessage: string) => {
+    setSavingSettings(true);
+    try {
+      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return false;
+      }
+      const saved = await res.json().catch(() => ({}));
+      if (res.ok && saved.shop) {
+        applyShopPayload(saved.shop, true);
+        showToast("ok", successMessage);
+        return true;
+      }
+      showToast("err", saved.error || "Failed to save settings.");
+      return false;
+    } catch {
+      showToast("err", "Network error saving settings.");
+      return false;
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const handleToggleShopOpen = async () => {
     const nextState = !shopIsOpen;
     setTogglingShopOpen(true);
     try {
-      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isOpen: nextState }),
-      });
-      if (res.ok) {
-        setShopIsOpen(nextState);
-        showToast("ok", nextState ? "Shop is now Open for customer orders." : "Shop is now Closed.");
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showToast("err", err.error || "Failed to update shop Open/Closed state.");
-      }
-    } catch {
-      showToast("err", "Network error toggling shop state.");
+      const ok = await patchSettings(
+        { isOpen: nextState },
+        nextState ? "Shop is now OPEN for customers." : "Shop is now CLOSED (orders paused)."
+      );
+      if (ok) setShopIsOpen(nextState);
     } finally {
       setTogglingShopOpen(false);
+    }
+  };
+
+  const handleQuickInkChange = async (nextInk: string) => {
+    setInkStatus(nextInk);
+    await patchSettings({ inkStatus: nextInk }, `Ink/Paper status updated.`);
+  };
+
+  const handleSaveNotice = async () => {
+    await patchSettings({ noticeMessage }, "Customer notice updated!");
+  };
+
+  const handleSaveShopSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await patchSettings(
+      {
+        name: shopName,
+        phone: shopPhone,
+        address: shopAddress,
+        logoUrl,
+        defaultBwPrinter,
+        defaultColorPrinter,
+      },
+      "Shop profile & printer routes saved!"
+    );
+  };
+
+  const handleSavePaymentSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await patchSettings(
+      {
+        paymentMode,
+        upiId: shopUpiId,
+        razorpayKeyId,
+        razorpayKeySecret,
+        razorpayWebhookSecret,
+      },
+      "Payment setup saved!"
+    );
+  };
+
+  const handleSavePrices = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const minVal = Math.max(0, Number(rates.minOrder) || 0);
+    const pricingRules = [
+      { paperSize: "A4", isColor: false, isDuplex: false, perPagePrice: rates.bwSingle, minimumOrder: minVal },
+      { paperSize: "A4", isColor: false, isDuplex: true, perPagePrice: rates.bwDuplex, minimumOrder: minVal },
+      { paperSize: "A4", isColor: true, isDuplex: false, perPagePrice: rates.colorSingle, minimumOrder: minVal },
+      { paperSize: "A4", isColor: true, isDuplex: true, perPagePrice: rates.colorDuplex, minimumOrder: minVal },
+      { paperSize: "Legal", isColor: false, isDuplex: false, perPagePrice: rates.legalBw, minimumOrder: minVal },
+      { paperSize: "Legal", isColor: false, isDuplex: true, perPagePrice: Math.round(rates.legalBw * 1.5), minimumOrder: minVal },
+      { paperSize: "Legal", isColor: true, isDuplex: false, perPagePrice: Math.max(rates.colorSingle, rates.legalBw * 4), minimumOrder: minVal },
+      { paperSize: "A3", isColor: false, isDuplex: false, perPagePrice: rates.a3Bw, minimumOrder: minVal },
+      { paperSize: "A3", isColor: true, isDuplex: false, perPagePrice: rates.a3Color, minimumOrder: minVal },
+      { paperSize: "4x6", isColor: true, isDuplex: false, perPagePrice: rates.photo4x6, minimumOrder: rates.photo4x6 },
+    ];
+    await patchSettings({ pricingRules }, "Print prices updated!");
+  };
+
+  const handleVerifyRazorpayKeys = async () => {
+    setVerifyingKeys(true);
+    setVerifyMsg(null);
+    try {
+      const res = await fetch(`/api/shops/${shopSlug}/verify-razorpay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ razorpayKeyId, razorpayKeySecret }),
+      });
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setVerifyMsg({ type: "ok", text: data.message });
+      } else {
+        setVerifyMsg({ type: "err", text: data.error || "Key verification failed." });
+      }
+    } catch {
+      setVerifyMsg({ type: "err", text: "Network error verifying keys." });
+    } finally {
+      setVerifyingKeys(false);
+    }
+  };
+
+  const handleClearRazorpayKeys = async () => {
+    const ok = await patchSettings(
+      { clearRazorpayKeys: true },
+      "Saved Razorpay keys removed."
+    );
+    if (ok) {
+      setRazorpayKeyId("");
+      setRazorpayKeySecret("");
+      setRazorpayWebhookSecret("");
+      setHasRazorpayKeys(false);
+      setHasWebhookSecret(false);
+      setConfirmClearKeys(false);
+      setVerifyMsg(null);
+    }
+  };
+
+  const handleDisconnectAgent = async () => {
+    setDisconnectingAgent(true);
+    try {
+      const res = await fetch(`/api/shops/${shopSlug}/disconnect-agent`, { method: "POST" });
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.shop) {
+        applyShopPayload(data.shop, false);
+        showToast("ok", "PC agent disconnected and pairing token rotated.");
+      } else {
+        showToast("err", data.error || "Could not disconnect agent.");
+      }
+    } catch {
+      showToast("err", "Network error disconnecting agent.");
+    } finally {
+      setDisconnectingAgent(false);
     }
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showToast("err", "Please choose a PNG, JPG, or WEBP image for your shop logo.");
+    if (file.size > 250 * 1024) {
+      showToast("err", "Logo image must be under 250 KB.");
       return;
     }
-
     const reader = new FileReader();
     reader.onload = () => {
-      const img = new window.Image();
-      img.onload = () => {
-        const size = 192;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        const scale = Math.max(size / img.width, size / img.height);
-        const w = img.width * scale;
-        const h = img.height * scale;
-        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-        const dataUrl = canvas.toDataURL("image/png", 0.9);
-        setLogoUrl(dataUrl);
-      };
-      img.src = String(reader.result || "");
+      if (typeof reader.result === "string") setLogoUrl(reader.result);
     };
     reader.readAsDataURL(file);
-  };
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!shopName.trim()) {
-      showToast("err", "Shop Display Name cannot be empty.");
-      return;
-    }
-    const trimmedUpi = shopUpiId.trim();
-    if (trimmedUpi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/.test(trimmedUpi)) {
-      showToast("err", "Please enter a valid UPI ID (e.g. name@upi or 9876543210@paytm).");
-      return;
-    }
-    const perPageRates = [
-      rates.bwSingle,
-      rates.bwDuplex,
-      rates.colorSingle,
-      rates.colorDuplex,
-      rates.legalBw,
-      rates.a3Bw,
-      rates.a3Color,
-      rates.photo4x6,
-    ];
-    if (perPageRates.some((r) => !Number.isFinite(r) || r <= 0) || !Number.isFinite(rates.minOrder) || rates.minOrder < 0) {
-      showToast("err", "All per-page rates must be greater than ₹0 and minimum order must be ₹0 or more.");
-      return;
-    }
-
-    setSavingSettings(true);
-    setSettingsSuccess(false);
-    try {
-      const pricingRules = [
-        { paperSize: "A4", isColor: false, isDuplex: false, perPagePrice: Number(rates.bwSingle), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "A4", isColor: false, isDuplex: true, perPagePrice: Number(rates.bwDuplex), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "A4", isColor: true, isDuplex: false, perPagePrice: Number(rates.colorSingle), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "A4", isColor: true, isDuplex: true, perPagePrice: Number(rates.colorDuplex), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "Legal", isColor: false, isDuplex: false, perPagePrice: Number(rates.legalBw), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "Legal", isColor: false, isDuplex: true, perPagePrice: rates.legalBw === 3 ? 5.0 : Math.round(rates.legalBw * 1.67 * 2) / 2, minimumOrder: Number(rates.minOrder) },
-        { paperSize: "Legal", isColor: true, isDuplex: false, perPagePrice: Number(rates.colorSingle) + 2, minimumOrder: Number(rates.minOrder) },
-        { paperSize: "A3", isColor: false, isDuplex: false, perPagePrice: Number(rates.a3Bw), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "A3", isColor: false, isDuplex: true, perPagePrice: Math.round(Number(rates.a3Bw) * 1.6 * 2) / 2, minimumOrder: Number(rates.minOrder) },
-        { paperSize: "A3", isColor: true, isDuplex: false, perPagePrice: Number(rates.a3Color), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "4x6", isColor: false, isDuplex: false, perPagePrice: Number(rates.photo4x6), minimumOrder: Number(rates.minOrder) },
-        { paperSize: "4x6", isColor: true, isDuplex: false, perPagePrice: Number(rates.photo4x6), minimumOrder: Number(rates.minOrder) },
-      ];
-
-      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: shopName.trim(),
-          upiId: trimmedUpi,
-          isOpen: shopIsOpen,
-          inkStatus,
-          noticeMessage,
-          logoUrl,
-          razorpayKeyId,
-          razorpayKeySecret,
-          ...(razorpayWebhookSecret.trim() ? { razorpayWebhookSecret: razorpayWebhookSecret.trim() } : {}),
-          defaultBwPrinter,
-          defaultColorPrinter,
-          pricingRules,
-        }),
-      });
-
-      if (res.ok) {
-        const saved = await res.json();
-        if (saved.shop) applyShopPayload(saved.shop, true);
-        setRazorpayWebhookSecret("");
-        setSettingsSuccess(true);
-        showToast("ok", "Shop settings and rates saved!");
-        setTimeout(() => setSettingsSuccess(false), 3000);
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showToast("err", err.error || "Failed to update settings.");
-      }
-    } catch (err) {
-      console.error("Save settings error:", err);
-      showToast("err", "Network error saving settings.");
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  const handleClearRazorpayKeys = async () => {
-    setSavingSettings(true);
-    try {
-      const res = await fetch(`/api/shops/${shopSlug}/settings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearRazorpayKeys: true }),
-      });
-      if (res.ok) {
-        setRazorpayKeyId("");
-        setRazorpayKeySecret("");
-        setRazorpayWebhookSecret("");
-        setHasRazorpayKeys(false);
-        setHasWebhookSecret(false);
-        setConfirmClearRazorpay(false);
-        setSettingsSuccess(true);
-        showToast("ok", "Saved Razorpay keys removed.");
-        setTimeout(() => setSettingsSuccess(false), 3000);
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showToast("err", err.error || "Failed to remove Razorpay keys.");
-      }
-    } catch {
-      showToast("err", "Network error removing Razorpay keys.");
-    } finally {
-      setSavingSettings(false);
-    }
   };
 
   const handlePasswordChange = async () => {
@@ -421,6 +598,10 @@ export default function ShopkeeperDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword: currentPass, newPassword: newPass }),
       });
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         setPassMessage({ type: "err", text: data.error || "Password update failed." });
@@ -437,91 +618,53 @@ export default function ShopkeeperDashboard() {
     }
   };
 
-  const fetchJobs = useCallback(async (idToLoad: string) => {
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (delConfirmText.trim() !== "DELETE") {
+      showToast("err", 'Type "DELETE" in capital letters to confirm.');
+      return;
+    }
+    if (!delPassword) {
+      showToast("err", "Enter your current password to confirm deletion.");
+      return;
+    }
+    setDeletingAccount(true);
     try {
-      const res = await fetch(`/api/jobs?shopId=${encodeURIComponent(idToLoad)}`);
-      if (res.ok) {
-        const data = await res.json();
-        setJobs(data.jobs || []);
+      const res = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmText: delConfirmText.trim(), password: delPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        showToast("err", data.error || "Unable to delete account.");
+        return;
       }
-    } catch (err) {
-      console.error("Failed to fetch jobs:", err);
+      setAccountDeleted(true);
+    } catch {
+      showToast("err", "Network error deleting account.");
     } finally {
-      setLoading(false);
+      setDeletingAccount(false);
     }
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    let interval: ReturnType<typeof setInterval> | null = null;
-
-    async function initDashboard() {
-      try {
-        const res = await fetch("/api/auth/me");
-        if (!res.ok) {
-          router.replace("/login");
-          return;
-        }
-        const data = await res.json();
-        if (!data.authenticated || !data.shop) {
-          router.replace("/login");
-          return;
-        }
-        if (data.shop.status === "PENDING_PAYMENT") {
-          router.replace(
-            `/setup-payment/${encodeURIComponent(data.shop.id)}?plan=${data.shop.plan || "BASIC"}`
-          );
-          return;
-        }
-
-        if (!mounted) return;
-        applyShopPayload(data.shop);
-        setCheckingAuth(false);
-
-        const activeShopId = data.shop.id;
-        const activeSlug = data.shop.slug;
-        await fetchJobs(activeShopId);
-
-        interval = setInterval(() => {
-          fetchJobs(activeShopId);
-          fetchShopData(activeSlug, false);
-        }, 3000);
-      } catch {
-        router.replace("/login");
-      }
-    }
-
-    initDashboard();
-
-    return () => {
-      mounted = false;
-      if (interval) clearInterval(interval);
-    };
-  }, [router, applyShopPayload, fetchJobs, fetchShopData]);
-
-  const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
   };
 
   const handleApprove = async (jobId: string) => {
     setApprovingId(jobId);
     try {
-      const res = await fetch(`/api/jobs/${jobId}/counter-approve`, {
-        method: "POST",
-      });
+      const res = await fetch(`/api/jobs/${jobId}/counter-approve`, { method: "POST" });
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        showToast("ok", data.message || "Job queued for printing!");
-        await fetchJobs(shopId);
+        showToast("ok", data.message || "Print job queued!");
       } else {
         showToast("err", data.error || "Unable to approve print job.");
-        await fetchJobs(shopId);
       }
-    } catch (err) {
-      console.error("Approval failed:", err);
-      showToast("err", "Network error approving job. Please try again.");
+      await fetchJobs();
+    } catch {
+      showToast("err", "Network error while approving print job.");
     } finally {
       setApprovingId(null);
     }
@@ -530,47 +673,59 @@ export default function ShopkeeperDashboard() {
   const handleCancelJob = async (jobId: string) => {
     setCancellingId(jobId);
     try {
-      const res = await fetch(`/api/jobs/${jobId}/cancel`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
+      const res = await fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" });
+      if (res.status === 401) {
+        redirectToExpiredLogin();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         showToast("ok", `Job ${jobId} cancelled and file deleted.`);
-        await fetchJobs(shopId);
       } else {
-        showToast("err", data.error || "Unable to cancel print job.");
-        await fetchJobs(shopId);
+        showToast("err", data.error || "Unable to cancel job.");
       }
-    } catch (err) {
-      console.error("Cancel failed:", err);
+      await fetchJobs();
+    } catch {
       showToast("err", "Network error cancelling job.");
     } finally {
       setCancellingId(null);
     }
   };
 
-  const copyToken = async () => {
+  const copyText = async (val: string, onDone: () => void) => {
     try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(agentToken);
-      } else {
-        const el = document.createElement("textarea");
-        el.value = agentToken;
-        el.style.position = "fixed";
-        el.style.opacity = "0";
-        document.body.appendChild(el);
-        el.select();
-        document.execCommand("copy");
-        document.body.removeChild(el);
-      }
-      setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 2000);
+      await navigator.clipboard.writeText(val);
+      onDone();
     } catch {
-      showToast("err", "Could not copy token. Please copy it manually from Connect Printer.");
+      showToast("err", "Clipboard blocked — please copy manually.");
     }
   };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
+  };
+
+  if (accountDeleted) {
+    return (
+      <div className="min-h-screen bg-[#fffdf8] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white border-2 border-[#ece3d2] rounded-3xl p-8 text-center shadow-xl space-y-4">
+          <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
+          <h1 className="text-2xl font-black text-[#111114]">Account Deleted</h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Your shop, QR portal, agent pairing token, and customer print files have been permanently erased.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center px-6 py-3 rounded-2xl bg-[#111114] text-white text-xs font-black"
+          >
+            Return to Home →
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (checkingAuth) {
     return (
@@ -581,6 +736,15 @@ export default function ShopkeeperDashboard() {
     );
   }
 
+  // Subscription / Demo Validity Metrics
+  const expiryMs = subscriptionExpiresAt ? new Date(subscriptionExpiresAt).getTime() : null;
+  const remainingMs = expiryMs ? expiryMs - nowTick : null;
+  const isExpired = remainingMs !== null && remainingMs <= 0 && shopPlan !== "LIFETIME";
+  const isExpiringSoon =
+    remainingMs !== null && remainingMs > 0 && remainingMs <= 7 * 86400 * 1000 && shopPlan !== "LIFETIME";
+  const daysLeft = remainingMs && remainingMs > 0 ? Math.ceil(remainingMs / 86400000) : 0;
+
+  // Queue & Reports Metrics
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const sevenDaysAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
@@ -597,6 +761,15 @@ export default function ShopkeeperDashboard() {
     (sum, j) => sum + countPagesInRange(j.pageRange, j.totalPages) * j.copies,
     0
   );
+
+  const filteredQueueJobs = jobs.filter((j) => {
+    if (queueStatusFilter !== "ALL" && j.printStatus !== queueStatusFilter) return false;
+    if (queueSearch.trim()) {
+      const q = queueSearch.trim().toLowerCase();
+      return j.id.toLowerCase().includes(q) || j.originalFileName.toLowerCase().includes(q);
+    }
+    return true;
+  });
 
   const filteredReportJobs = jobs.filter((j) => {
     const t = new Date(j.createdAt).getTime();
@@ -622,19 +795,6 @@ export default function ShopkeeperDashboard() {
     .filter((j) => j.isColor)
     .reduce((s, j) => s + countPagesInRange(j.pageRange, j.totalPages) * j.copies, 0);
 
-  const filteredQueueJobs = jobs.filter((job) => {
-    const matchesStatus =
-      queueStatusFilter === "ALL" || job.printStatus === queueStatusFilter;
-    const q = queueSearch.trim().toLowerCase();
-    if (!q) return matchesStatus;
-    return (
-      matchesStatus &&
-      (job.id.toLowerCase().includes(q) ||
-        job.originalFileName.toLowerCase().includes(q) ||
-        (job.customerPhone || "").toLowerCase().includes(q))
-    );
-  });
-
   const exportDaybookCsv = () => {
     const header = [
       "Token",
@@ -658,7 +818,7 @@ export default function ShopkeeperDashboard() {
       return `"${formulaSafe}"`;
     };
     const rows = filteredReportJobs.map((j) => [
-      sanitizeCsvCell(j.id),
+      j.id,
       new Date(j.createdAt).toLocaleString("en-IN").replace(/,/g, ""),
       sanitizeCsvCell(j.originalFileName),
       j.totalPages,
@@ -685,39 +845,71 @@ export default function ShopkeeperDashboard() {
     URL.revokeObjectURL(url);
   };
 
+  const portalUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/print/${shopSlug}` : `/print/${shopSlug}`;
+  const siteBaseUrl =
+    typeof window !== "undefined" ? window.location.origin : "https://printflow.in";
+  const webhookFullUrl = `${siteBaseUrl}/api/webhooks/razorpay`;
+  const isTestRazorpayKey = razorpayKeyId.trim().startsWith("rzp_test_");
+
+  const navItems: { id: DashboardTab; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: "overview", label: "Overview", icon: <Home className="w-4 h-4" /> },
+    {
+      id: "queue",
+      label: "Live Print Queue",
+      icon: <LayoutDashboard className="w-4 h-4" />,
+      badge: pendingCount > 0 ? pendingCount : undefined,
+    },
+    { id: "reports", label: "Reports & Daybook", icon: <BarChart3 className="w-4 h-4 text-emerald-400" /> },
+    { id: "payments", label: "Payment Setup", icon: <CreditCard className="w-4 h-4 text-[#ffd22e]" /> },
+    { id: "pricing", label: "Set Price", icon: <IndianRupee className="w-4 h-4 text-sky-400" /> },
+    { id: "settings", label: "Shop Settings", icon: <Sliders className="w-4 h-4 text-purple-400" /> },
+    { id: "qr", label: "QR & Downloads", icon: <QrCode className="w-4 h-4 text-pink-400" /> },
+    { id: "billing", label: "Plan & Billing", icon: <Crown className="w-4 h-4 text-amber-400" /> },
+    { id: "account", label: "Account & Security", icon: <Trash2 className="w-4 h-4 text-red-400" /> },
+    { id: "support", label: "Help & Support", icon: <HelpCircle className="w-4 h-4 text-emerald-300" /> },
+  ];
+
+  const selectTab = (tab: DashboardTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    if (tab === "qr") {
+      setQrLoading(true);
+      setQrError(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#fff9ec] text-[#111114] flex flex-col md:flex-row selection:bg-[#ffd22e]">
-      {/* MOBILE HEADER BAR */}
+      {/* Mobile Header Bar */}
       <div className="md:hidden bg-[#17171b] text-white px-4 py-3 flex items-center justify-between border-b border-[#26262e] print:hidden">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shrink-0">
             <Printer className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <div className="font-black text-sm leading-tight">PrintFlow</div>
-            <div className="text-[10px] text-slate-400 font-bold truncate">{shopName}</div>
+            <div className="font-black text-sm truncate">{shopName || "PrintFlow"}</div>
+            <div className="text-[10px] text-slate-400 font-bold">{TAB_LABELS[activeTab]}</div>
           </div>
         </div>
         <button
           type="button"
-          onClick={() => setMobileMenuOpen((prev) => !prev)}
-          className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
-          aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          className="p-2 rounded-xl bg-white/10 hover:bg-white/15"
         >
           {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
 
-      {/* 1. LEFT SIDEBAR */}
+      {/* LEFT SIDEBAR */}
       <aside
         className={`${
           mobileMenuOpen ? "flex" : "hidden"
-        } md:flex w-full md:w-64 bg-[#17171b] text-slate-300 p-5 flex-col justify-between shrink-0 border-r border-[#26262e] print:hidden`}
+        } md:flex w-full md:w-64 bg-[#17171b] text-slate-300 p-4 flex-col justify-between shrink-0 border-r border-[#26262e] print:hidden`}
       >
-        <div className="space-y-6">
-          {/* Brand */}
+        <div className="space-y-4">
           <div className="hidden md:flex items-center gap-3 pb-4 border-b border-[#26262e]">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shadow-md">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shadow-md shrink-0">
               <Printer className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -726,364 +918,427 @@ export default function ShopkeeperDashboard() {
             </div>
           </div>
 
-          {/* Nav Items */}
           <nav className="space-y-1 text-xs font-bold">
-            <button
-              onClick={() => {
-                setActiveTab("queue");
-                setMobileMenuOpen(false);
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
-                activeTab === "queue"
-                  ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <LayoutDashboard className="w-4 h-4" />
-              <span>Live Print Queue</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setActiveTab("reports");
-                setMobileMenuOpen(false);
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
-                activeTab === "reports"
-                  ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <BarChart3 className="w-4 h-4 text-emerald-400" />
-              <span>Reports &amp; Daybook</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setActiveTab("settings");
-                setMobileMenuOpen(false);
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition text-left ${
-                activeTab === "settings"
-                  ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <Sliders className="w-4 h-4 text-[#ffd22e]" />
-              <span>Rates &amp; Settings</span>
-            </button>
-
-            <button
-              onClick={() => {
-                openStandeeModal();
-                setMobileMenuOpen(false);
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition text-left"
-            >
-              <QrCode className="w-4 h-4 text-emerald-400" />
-              <span>Counter QR Standee</span>
-            </button>
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectTab(item.id)}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition text-left ${
+                  activeTab === item.id
+                    ? "bg-[#ff2e63]/20 text-[#ff2e63] border-l-4 border-[#ff2e63]"
+                    : "text-slate-400 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#ff2e63] text-white text-[10px] font-black">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
 
             <Link
               href={`/print/${shopSlug}`}
               target="_blank"
-              className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition"
+              className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition text-left"
             >
-              <Smartphone className="w-4 h-4 text-cyan-400" />
-              <span>Customer Mobile Scan</span>
+              <span className="flex items-center gap-2.5">
+                <Smartphone className="w-4 h-4 text-emerald-400" />
+                <span>Customer Scan Portal</span>
+              </span>
+              <ExternalLink className="w-3.5 h-3.5 opacity-60" />
             </Link>
           </nav>
-
-          {/* Connected Printers Box */}
-          <div className="bg-[#1f1f25] border border-[#2e2e38] rounded-2xl p-3.5 space-y-2 text-xs">
-            <div className="text-[10px] font-black uppercase text-slate-400 tracking-wider flex items-center justify-between">
-              <span>Connected Printers</span>
-              <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse" />
-            </div>
-            <div className="space-y-1.5 text-[11px]">
-              {printers.length === 0 ? (
-                <div className="text-slate-500 text-[10px] py-1">Connecting to print agent...</div>
-              ) : (
-                printers.slice(0, 4).map((p) => (
-                  <div key={p.id} className="flex justify-between items-center text-white font-medium">
-                    <span className="truncate max-w-[130px]" title={p.name}>
-                      {p.name}
-                    </span>
-                    <span
-                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                        p.isColor ? "bg-amber-950 text-amber-400" : "bg-emerald-950 text-emerald-400"
-                      }`}
-                    >
-                      {p.isColor ? "Colour" : "B&W"}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
         </div>
 
-        {/* Agent Status Strip */}
-        <div className="bg-[#1f1f25] border border-[#2e2e38] rounded-2xl p-3 text-xs space-y-2.5 mt-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-emerald-400 font-bold">
-              <span className={`w-2.5 h-2.5 rounded-full ${printers.length > 0 ? "bg-emerald-500 shadow-[0_0_8px_#10b981]" : "bg-amber-400 animate-pulse"}`} />
-              <span>{printers.length > 0 ? "Agent Online" : "Agent Offline"}</span>
-            </div>
-            <span className="text-[10px] text-slate-400 font-mono">
-              {printers.length} printer{printers.length === 1 ? "" : "s"}
-            </span>
-          </div>
-
+        <div className="pt-4 border-t border-[#26262e] space-y-2 text-xs">
           <button
-            onClick={() => setShowAgentModal(true)}
-            className="w-full py-1.5 rounded-lg bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-90 text-white text-[11px] font-black flex items-center justify-center gap-1.5 transition shadow"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Agent (.zip)</span>
-          </button>
-
-          <button
-            onClick={copyToken}
-            className="w-full py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 text-[10px] font-bold flex items-center justify-center gap-1 transition"
-          >
-            {copiedToken ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-            <span>{copiedToken ? "Token Copied!" : "Copy Pairing Token"}</span>
-          </button>
-
-          <button
+            type="button"
             onClick={handleLogout}
-            className="w-full py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-[10px] font-bold flex items-center justify-center gap-1 transition border border-red-500/20"
+            className="w-full py-2.5 px-3 rounded-xl bg-white/5 hover:bg-red-500/20 text-slate-300 hover:text-red-300 font-bold flex items-center justify-center gap-2 transition"
           >
-            <LogOut className="w-3 h-3" />
+            <LogOut className="w-3.5 h-3.5" />
             <span>Logout ({ownerName.split(" ")[0]})</span>
           </button>
         </div>
       </aside>
 
-      {/* 2. MAIN CONTENT AREA */}
-      <main className="flex-1 p-4 sm:p-8 space-y-6 print:hidden">
+      {/* MAIN WORKSPACE */}
+      <main className="flex-1 p-4 sm:p-7 max-w-7xl mx-auto w-full space-y-6">
+        {/* Clean Single-Row Top Bar (Breadcrumb + Agent Status + Shop Open + Help) */}
+        <header className="bg-white border border-[#ece3d2] rounded-2xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 print:hidden">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+            <button
+              type="button"
+              onClick={() => selectTab("overview")}
+              className="hover:text-[#ff2e63] transition"
+            >
+              Home
+            </button>
+            <span>›</span>
+            <span className="font-black text-[#111114]">{TAB_LABELS[activeTab]}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Real-Time Agent Heartbeat Pill */}
+            <button
+              type="button"
+              onClick={() => selectTab("qr")}
+              className={`px-3 py-1.5 rounded-full border text-[11px] font-black inline-flex items-center gap-1.5 transition ${
+                agentConnected
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                  : agentLastSeenAt
+                  ? "bg-amber-50 text-amber-800 border-amber-300"
+                  : "bg-red-50 text-red-700 border-red-200"
+              }`}
+              title={
+                agentConnected
+                  ? `Connected: ${agentMachineName || "Shop PC"}`
+                  : agentLastSeenAt
+                  ? `Last seen: ${new Date(agentLastSeenAt).toLocaleTimeString("en-IN")}`
+                  : "Agent has not connected yet"
+              }
+            >
+              {agentConnected ? (
+                <>
+                  <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Agent Online{agentMachineName ? ` • ${agentMachineName}` : ""}</span>
+                </>
+              ) : agentLastSeenAt ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Agent Offline</span>
+                </>
+              ) : (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-red-600" />
+                  <span>Agent Not Installed</span>
+                </>
+              )}
+            </button>
+
+            {/* Quick Open/Closed Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleShopOpen}
+              disabled={togglingShopOpen}
+              className={`px-3 py-1.5 rounded-full border text-[11px] font-black inline-flex items-center gap-1.5 transition ${
+                shopIsOpen
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
+                  : "bg-red-50 text-red-700 border-red-300 hover:bg-red-100"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${shopIsOpen ? "bg-emerald-500" : "bg-red-500"}`}
+              />
+              <span>{shopIsOpen ? "Shop Open" : "Shop Closed"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectTab("support")}
+              className="p-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+              title="Help & Support"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Inline Toast Banner */}
         {toast && (
           <div
-            role="status"
-            className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 shadow-sm ${
+            className={`p-3.5 rounded-2xl border text-xs font-black flex items-center justify-between gap-2 shadow-sm print:hidden ${
               toast.type === "ok"
                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : "bg-red-50 border-red-200 text-red-800"
+                : "bg-red-50 border-red-200 text-red-700"
             }`}
           >
             <div className="flex items-center gap-2">
               {toast.type === "ok" ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
               ) : (
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <AlertCircle className="w-4 h-4 shrink-0" />
               )}
               <span>{toast.text}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className="text-slate-500 hover:text-slate-800 font-black px-1"
-              aria-label="Dismiss notification"
-            >
-              ✕
+            <button type="button" onClick={() => setToast(null)} className="opacity-60 hover:opacity-100">
+              <X className="w-4 h-4" />
             </button>
           </div>
         )}
-        {/* Top Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-[#ece3d2] rounded-2xl p-4 shadow-sm">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              {logoUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={logoUrl}
-                  alt={shopName}
-                  className="w-8 h-8 rounded-xl object-cover border border-[#ece3d2]"
-                />
-              )}
-              <h1 className="text-xl font-black text-[#111114]">
-                {shopName}
-              </h1>
-              <span className="px-2.5 py-0.5 rounded-full bg-slate-900 text-[#ffd22e] text-[10px] font-mono font-black">
-                Shop ID: {shopId}
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#10b981]/15 text-[#047857] border border-[#10b981]/30 text-xs font-black">
-                Counter Code: {counterCode}
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#ffd22e]/30 text-[#111114] text-[10px] font-black uppercase">
-                Plan: {shopPlan}
-              </span>
-              <button
-                type="button"
-                onClick={handleToggleShopOpen}
-                disabled={togglingShopOpen}
-                className={`px-3 py-1 rounded-full text-[11px] font-black border transition inline-flex items-center gap-1.5 ${
-                  shopIsOpen
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
-                    : "bg-red-50 text-red-700 border-red-300 hover:bg-red-100"
-                }`}
-                title="Toggle whether customers can submit new print orders"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    shopIsOpen ? "bg-emerald-500 animate-pulse" : "bg-red-500"
-                  }`}
-                />
-                <span>{shopIsOpen ? "Shop Open" : "Shop Closed"}</span>
-              </button>
-            </div>
-            <p className="text-xs text-[#64748b] mt-0.5">
-              Live automated Xerox counter • Zero WhatsApp downloads
-              {subscriptionExpiresAt
-                ? ` • Valid till ${new Date(subscriptionExpiresAt).toLocaleDateString("en-IN")}`
-                : ""}
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200">
-              <button
-                onClick={() => setActiveTab("queue")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "queue"
-                    ? "bg-white shadow text-[#ff2e63] font-black"
-                    : "text-slate-600 hover:text-black"
-                }`}
-              >
-                Live Print Queue ({jobs.length})
-              </button>
-              <button
-                onClick={() => setActiveTab("reports")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "reports"
-                    ? "bg-white shadow text-[#ff2e63] font-black"
-                    : "text-slate-600 hover:text-black"
-                }`}
-              >
-                Reports &amp; Daybook
-              </button>
-              <button
-                onClick={() => setActiveTab("settings")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "settings"
-                    ? "bg-white shadow text-[#ff2e63] font-black"
-                    : "text-slate-600 hover:text-black"
-                }`}
-              >
-                Rates &amp; Settings
-              </button>
-            </div>
-
-            <button
-              onClick={() => setShowAgentModal(true)}
-              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition"
-            >
-              <Printer className="w-4 h-4 text-[#ffd22e]" />
-              <span>Connect Printer</span>
-            </button>
-            <button
-              onClick={openStandeeModal}
-              className="px-3.5 py-2 rounded-xl bg-[#ffd22e] hover:bg-[#ffc000] text-[#111114] font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition"
-            >
-              <QrCode className="w-4 h-4" />
-              <span>Print Standee QR</span>
-            </button>
-            <button
-              onClick={() => fetchJobs(shopId)}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-              title="Refresh Queue"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* 4 Stat Tiles */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-[#ece3d2] rounded-2xl p-4 shadow-sm">
-            <div className="flex justify-between items-center text-xs text-[#64748b] font-bold">
-              <span>Today&apos;s Income</span>
-              <IndianRupee className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="text-3xl font-black text-[#ff2e63] mt-2">
-              ₹{todayRevenue.toFixed(2)}
-            </div>
-            <div className="text-[11px] text-[#059669] font-bold mt-1">
-              ✓ Direct to shopkeeper
-            </div>
-          </div>
-
-          <div className="bg-white border-2 border-[#ff6b35] rounded-2xl p-4 shadow-md shadow-[#ff6b35]/10">
-            <div className="flex justify-between items-center text-xs text-[#64748b] font-bold">
-              <span>Counter Approval Pending</span>
-              <Clock className="w-4 h-4 text-[#ea580c]" />
-            </div>
-            <div className="text-3xl font-black text-[#ea580c] mt-2">
-              {pendingCount}
-            </div>
-            <div className="text-[11px] text-[#ea580c] font-bold mt-1">
-              Needs 1-click &quot;Approve&quot;
-            </div>
-          </div>
-
-          <div className="bg-white border border-[#ece3d2] rounded-2xl p-4 shadow-sm">
-            <div className="flex justify-between items-center text-xs text-[#64748b] font-bold">
-              <span>Pages Printed</span>
-              <Layers className="w-4 h-4 text-[#7c3aed]" />
-            </div>
-            <div className="text-3xl font-black text-[#111114] mt-2">
-              {totalPagesPrinted}
-            </div>
-            <div className="text-[11px] text-slate-500 font-bold mt-1">
-              Single &amp; Duplex sheets
-            </div>
-          </div>
-
-          <div className="bg-white border border-[#ece3d2] rounded-2xl p-4 shadow-sm">
-            <div className="flex justify-between items-center text-xs text-[#64748b] font-bold">
-              <span>Active Agent Status</span>
-              <span className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse" />
-            </div>
-            <div className="text-base font-black text-[#111114] mt-3">
-              {printers.length > 0 ? `${printers.length} Printers Online` : "Ready & Polling"}
-            </div>
-            <div className="text-[11px] text-emerald-600 font-bold mt-0.5 truncate">
-              {printers.length > 0
-                ? `${printers[0].name}${printers.length > 1 ? ` (+${printers.length - 1} more)` : ""}`
-                : "SumatraPDF CLI Spooler"}
-            </div>
-          </div>
-        </div>
-
-        {/* TAB 1: LIVE INCOMING QUEUE */}
-        {activeTab === "queue" ? (
-          <div id="queue" className="bg-white border border-[#ece3d2] rounded-3xl overflow-hidden shadow-xl">
-            <div className="p-4 sm:p-5 border-b border-[#ece3d2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* ==================== TAB 1: OVERVIEW ==================== */}
+        {activeTab === "overview" && (
+          <div className="space-y-6">
+            {/* Greeting + Shop Identity Card */}
+            <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-black text-[#111114]">
-                  Live Counter Print Queue
-                </h2>
-                <p className="text-xs text-[#64748b] mt-0.5">
-                  New customer uploads appear here in real-time
+                <h1 className="text-2xl sm:text-3xl font-black text-[#111114]">
+                  {getTimeGreeting()}, {ownerName.split(" ")[0]}! 👋
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                  Manage your shop, monitor your printer agent, and serve QR print customers effortlessly.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+
+              <div className="flex items-center gap-3 bg-[#fff9ec] border border-[#ece3d2] rounded-2xl p-3 self-start lg:self-auto">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] text-white font-black text-lg flex items-center justify-center overflow-hidden shrink-0">
+                  {logoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={logoUrl} alt={shopName} className="w-full h-full object-cover" />
+                  ) : (
+                    <span>{(shopName || "P").charAt(0).toUpperCase()}</span>
+                  )}
+                </div>
+                <div className="text-xs">
+                  <div className="font-black text-[#111114]">{shopName}</div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-600 mt-0.5">
+                    <span className="font-mono font-bold text-[#ff2e63]">{shopId}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(shopId, () => {
+                          setCopiedShopId(true);
+                          setTimeout(() => setCopiedShopId(false), 1800);
+                        })
+                      }
+                      className="text-slate-500 hover:text-black"
+                      title="Copy Shop ID"
+                    >
+                      {copiedShopId ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    </button>
+                    <span>• Counter: <strong className="font-mono">{counterCode}</strong></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Plan Validity / Demo Countdown / Expiry Banner */}
+            {(shopPlan === "FREE_TRIAL" || isExpired || isExpiringSoon) && (
+              <div
+                className={`rounded-3xl p-5 border-2 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                  isExpired
+                    ? "bg-red-50 border-red-300 text-red-900"
+                    : "bg-gradient-to-r from-[#fff2f5] to-[#fff9ec] border-[#ffd6e0] text-[#111114]"
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#ff2e63] text-white text-[10px] font-black uppercase">
+                      {isExpired ? "Plan Expired" : shopPlan === "FREE_TRIAL" ? "Demo Running" : "Expiring Soon"}
+                    </span>
+                    {remainingMs !== null && remainingMs > 0 && (
+                      <span className="font-mono font-black text-sm text-[#ff2e63] tabular-nums">
+                        ⏳ {formatCountdown(remainingMs)} left
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-base font-black">
+                    {isExpired
+                      ? "Your subscription has expired — customer QR uploads are paused."
+                      : shopPlan === "FREE_TRIAL"
+                      ? "Upgrade before your Free Demo ends so your counter never stops."
+                      : `Only ${daysLeft} day(s) left on your ${shopPlan} plan.`}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: "BASIC", label: "Monthly ₹49" },
+                    { id: "STANDARD", label: "6M ₹249" },
+                    { id: "PRO", label: "1Y ₹499" },
+                    { id: "LIFETIME", label: "Lifetime ₹1499" },
+                  ].map((p) => (
+                    <Link
+                      key={p.id}
+                      href={`/setup-payment/${encodeURIComponent(shopId)}?plan=${p.id}`}
+                      className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#ff2e63] hover:text-white border border-[#ece3d2] text-xs font-black transition shadow-sm"
+                    >
+                      {p.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Agent Status + Quick Storefront Controls */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Agent Status Card */}
+              <div className="bg-white border border-[#ece3d2] rounded-3xl p-5 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-slate-500">Print Agent Status</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                      agentConnected
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-red-100 text-red-700"
+                    }`}
+                  >
+                    {agentConnected ? "Connected ✓" : agentLastSeenAt ? "Offline" : "Not Installed"}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {agentConnected
+                    ? `Running on ${agentMachineName || "Shop PC"} (${printers.length} printers synced).`
+                    : "Download the Windows Agent zip and run install-autostart.bat once on your counter PC."}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectTab("qr")}
+                    className="flex-1 py-2 rounded-xl bg-[#17171b] text-white text-xs font-black"
+                  >
+                    {agentConnected ? "Manage Agent & QR" : "Download Agent (.zip)"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Ink / Paper Status Quick Pills */}
+              <div className="bg-white border border-[#ece3d2] rounded-3xl p-5 shadow-sm space-y-3">
+                <div className="text-xs font-black uppercase text-slate-500">
+                  Ink &amp; Paper Status (Live on Customer Portal)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: "READY", label: "✅ All Good" },
+                    { id: "LOW_INK", label: "🟡 Low Ink" },
+                    { id: "PAPER_OUT", label: "🔴 Paper Out" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleQuickInkChange(opt.id)}
+                      className={`py-2.5 px-2 rounded-xl border-2 text-[11px] font-black transition ${
+                        inkStatus === opt.id
+                          ? "border-[#ff2e63] bg-[#fff2f5] text-[#111114]"
+                          : "border-[#ece3d2] bg-[#fffdf8] text-slate-600"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Shop Open/Closed toggle in top bar pauses or resumes customer orders immediately.
+                </p>
+              </div>
+
+              {/* Customer Notice Banner Quick Control */}
+              <div className="bg-white border border-[#ece3d2] rounded-3xl p-5 shadow-sm space-y-3">
+                <div className="text-xs font-black uppercase text-slate-500 flex items-center gap-1.5">
+                  <Megaphone className="w-3.5 h-3.5 text-[#ff5722]" />
+                  <span>Message to Customers</span>
+                </div>
+                <div className="flex gap-2">
                   <input
                     type="text"
+                    maxLength={240}
+                    placeholder="e.g. Only B&W prints available today"
+                    value={noticeMessage}
+                    onChange={(e) => setNoticeMessage(e.target.value)}
+                    className="flex-1 bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-[#ff2e63]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveNotice}
+                    disabled={savingSettings}
+                    className="px-3.5 py-2 rounded-xl bg-[#ff2e63] text-white text-xs font-black shrink-0"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white border border-[#ece3d2] rounded-2xl p-5 shadow-sm">
+                <div className="flex items-center justify-between text-xs font-bold text-[#6b7280] mb-2">
+                  <span>Today&apos;s Income</span>
+                  <IndianRupee className="w-4 h-4 text-[#10b981]" />
+                </div>
+                <div className="text-2xl font-black text-[#111114]">₹{todayRevenue.toFixed(2)}</div>
+                <div className="text-[11px] text-[#10b981] font-bold mt-1">0% Commission</div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => selectTab("queue")}
+                className="bg-white border border-[#ece3d2] rounded-2xl p-5 shadow-sm text-left hover:border-[#ff2e63] transition"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-[#6b7280] mb-2">
+                  <span>Counter Approval Pending</span>
+                  <Clock className="w-4 h-4 text-amber-500" />
+                </div>
+                <div className="text-2xl font-black text-[#ff2e63]">{pendingCount}</div>
+                <div className="text-[11px] text-[#6b7280] font-bold mt-1">Click to open Queue →</div>
+              </button>
+
+              <div className="bg-white border border-[#ece3d2] rounded-2xl p-5 shadow-sm">
+                <div className="flex items-center justify-between text-xs font-bold text-[#6b7280] mb-2">
+                  <span>Pages Printed Today</span>
+                  <Layers className="w-4 h-4 text-[#ff6b35]" />
+                </div>
+                <div className="text-2xl font-black text-[#111114]">{totalPagesPrinted}</div>
+                <div className="text-[11px] text-[#6b7280] font-bold mt-1">Across B&amp;W &amp; Colour</div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => selectTab("billing")}
+                className="bg-white border border-[#ece3d2] rounded-2xl p-5 shadow-sm text-left hover:border-[#ff2e63] transition"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-[#6b7280] mb-2">
+                  <span>Current Plan</span>
+                  <Crown className="w-4 h-4 text-amber-500" />
+                </div>
+                <div className="text-2xl font-black text-[#111114]">{shopPlan}</div>
+                <div className="text-[11px] text-[#6b7280] font-bold mt-1">
+                  {shopPlan === "LIFETIME"
+                    ? "Never expires"
+                    : subscriptionExpiresAt
+                    ? `Valid till ${new Date(subscriptionExpiresAt).toLocaleDateString("en-IN")}`
+                    : "Manage subscription →"}
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 2: LIVE PRINT QUEUE ==================== */}
+        {activeTab === "queue" && (
+          <div className="bg-white border border-[#ece3d2] rounded-3xl overflow-hidden shadow-xl">
+            <div className="px-6 py-4 border-b border-[#ece3d2] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black text-[#111114]">
+                  Live Counter Print Queue ({filteredQueueJobs.length})
+                </h2>
+                <p className="text-xs text-[#64748b]">
+                  Approve counter cash jobs, inspect UTRs, retry failed jobs, or cancel pending orders
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Search token or filename..."
                     value={queueSearch}
                     onChange={(e) => setQueueSearch(e.target.value)}
-                    placeholder="Search token or file..."
-                    className="pl-8 pr-3 py-1.5 rounded-xl bg-[#fffdf8] border border-[#ece3d2] text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63] w-44 sm:w-48"
+                    className="pl-8 pr-3 py-1.5 text-xs bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
                   />
                 </div>
                 <select
                   value={queueStatusFilter}
                   onChange={(e) => setQueueStatusFilter(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#fffdf8] border border-[#ece3d2] text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                  aria-label="Filter queue by status"
+                  className="px-3 py-1.5 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="AWAITING_PAYMENT">Awaiting Payment</option>
@@ -1093,11 +1348,14 @@ export default function ShopkeeperDashboard() {
                   <option value="FAILED">Failed</option>
                   <option value="CANCELLED">Cancelled</option>
                 </select>
-                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#ff2e63]/10 text-[#ff2e63]">
-                  {filteredQueueJobs.length === jobs.length
-                    ? `${jobs.length} Total`
-                    : `${filteredQueueJobs.length} / ${jobs.length}`}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => fetchJobs()}
+                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                  title="Refresh Queue"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
@@ -1106,17 +1364,10 @@ export default function ShopkeeperDashboard() {
                 <RefreshCw className="w-6 h-6 animate-spin mx-auto text-[#ff2e63] mb-2" />
                 Loading print queue...
               </div>
-            ) : jobs.length === 0 ? (
+            ) : filteredQueueJobs.length === 0 ? (
               <div className="p-12 text-center text-slate-500 text-sm font-medium">
                 <Printer className="w-10 h-10 mx-auto text-slate-400 mb-2" />
-                <p className="font-bold text-[#111114]">No print jobs in queue right now.</p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Scan the counter QR on your phone to send a test document!
-                </p>
-              </div>
-            ) : filteredQueueJobs.length === 0 ? (
-              <div className="p-10 text-center text-slate-500 text-xs font-bold">
-                No jobs match your current search or status filter.
+                <p className="font-bold text-[#111114]">No matching print jobs.</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -1129,7 +1380,7 @@ export default function ShopkeeperDashboard() {
                       <th className="py-3 px-4">Amount</th>
                       <th className="py-3 px-4">Payment</th>
                       <th className="py-3 px-4">Print Status</th>
-                      <th className="py-3 px-4 text-right">Counter Action</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ece3d2]">
@@ -1144,37 +1395,31 @@ export default function ShopkeeperDashboard() {
                         >
                           {job.originalFileName}
                         </td>
-                        <td className="py-3.5 px-4 text-slate-700 font-semibold">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className="whitespace-nowrap">{job.totalPages} pgs × {job.copies}</span>
-                            <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-bold">
-                              {job.paperSize || "A4"}
+                        <td className="py-3.5 px-4 text-slate-700 font-semibold whitespace-nowrap">
+                          <span>{job.totalPages} pgs</span> × {job.copies}{" "}
+                          <span className="text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
+                            {job.paperSize || "A4"}
+                          </span>
+                          {job.pageRange && job.pageRange !== "all" && (
+                            <span className="text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
+                              p.{job.pageRange}
                             </span>
-                            {job.pageRange && job.pageRange !== "all" && (
-                              <span className="text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded text-[10px] font-bold">
-                                p.{job.pageRange}
-                              </span>
-                            )}
-                            {job.isDuplex && (
-                              <span className="text-[#ff2e63] bg-[#fff2f5] px-1.5 py-0.5 rounded text-[10px] font-bold">
-                                Duplex
-                              </span>
-                            )}
-                            {job.isColor ? (
-                              <span className="text-[#ea580c] bg-[#fff7ed] px-1.5 py-0.5 rounded text-[10px] font-bold">
-                                Colour
-                              </span>
-                            ) : (
-                              <span className="text-slate-600 text-[10px] font-medium">B&amp;W</span>
-                            )}
-                          </div>
+                          )}
+                          {job.isDuplex && (
+                            <span className="text-[#ff2e63] bg-[#fff2f5] px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">
+                              Duplex
+                            </span>
+                          )}
+                          <span className="text-[10px] ml-1 font-bold">
+                            {job.isColor ? "Colour" : "B&W"}
+                          </span>
                         </td>
                         <td className="py-3.5 px-4 font-black text-sm text-[#111114] whitespace-nowrap">
                           ₹{job.totalAmount.toFixed(2)}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-block whitespace-nowrap ${
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-block ${
                               job.paymentStatus === "PAID"
                                 ? "bg-[#dcfce7] text-[#15803d]"
                                 : "bg-[#fef3c7] text-[#b45309]"
@@ -1185,13 +1430,15 @@ export default function ShopkeeperDashboard() {
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-block whitespace-nowrap ${
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-block ${
                               job.printStatus === "PRINTED"
                                 ? "bg-[#dcfce7] text-[#15803d]"
                                 : job.printStatus === "PRINTING"
-                                ? "bg-[#fef3c7] text-[#b45309] animate-pulse"
+                                ? "bg-[#fef3c7] text-[#b45309]"
                                 : job.printStatus === "QUEUED"
                                 ? "bg-[#eff6ff] text-[#1d4ed8]"
+                                : job.printStatus === "FAILED"
+                                ? "bg-red-100 text-red-700"
                                 : job.printStatus === "CANCELLED"
                                 ? "bg-slate-200 text-slate-600"
                                 : "bg-amber-100 text-amber-800"
@@ -1200,77 +1447,32 @@ export default function ShopkeeperDashboard() {
                             {job.printStatus}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            {job.printStatus === "AWAITING_PAYMENT" ? (
-                              <>
-                                <button
-                                  onClick={() => handleApprove(job.id)}
-                                  disabled={approvingId === job.id || cancellingId === job.id}
-                                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition inline-flex items-center gap-1.5 whitespace-nowrap"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>
-                                    {approvingId === job.id ? "Approving..." : "Approve & Print"}
-                                  </span>
-                                </button>
-                                <button
-                                  onClick={() => handleCancelJob(job.id)}
-                                  disabled={cancellingId === job.id || approvingId === job.id}
-                                  className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 border border-red-200 font-bold text-xs transition inline-flex items-center gap-1 whitespace-nowrap"
-                                  title="Reject and delete this job"
-                                >
-                                  <XCircle className="w-3.5 h-3.5" />
-                                  <span>{cancellingId === job.id ? "..." : "Cancel"}</span>
-                                </button>
-                              </>
-                            ) : job.printStatus === "FAILED" ? (
-                              <>
-                                <button
-                                  onClick={() => handleApprove(job.id)}
-                                  disabled={approvingId === job.id || cancellingId === job.id}
-                                  className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-black text-xs shadow transition inline-flex items-center gap-1"
-                                >
-                                  <RefreshCw className="w-3 h-3" />
-                                  <span>Retry</span>
-                                </button>
-                                <button
-                                  onClick={() => handleCancelJob(job.id)}
-                                  disabled={cancellingId === job.id || approvingId === job.id}
-                                  className="px-2.5 py-1 rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 border border-red-200 font-bold text-xs transition inline-flex items-center gap-1"
-                                  title="Cancel failed job"
-                                >
-                                  <XCircle className="w-3.5 h-3.5" />
-                                  <span>Cancel</span>
-                                </button>
-                              </>
-                            ) : job.printStatus === "QUEUED" ? (
-                              <>
-                                <span className="text-[#1d4ed8] font-bold text-xs italic">
-                                  Queued for Agent
-                                </span>
-                                <button
-                                  onClick={() => handleCancelJob(job.id)}
-                                  disabled={cancellingId === job.id}
-                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700 font-bold text-[11px] transition inline-flex items-center gap-1"
-                                  title="Cancel queued job"
-                                >
-                                  <XCircle className="w-3 h-3" />
-                                  <span>Cancel</span>
-                                </button>
-                              </>
-                            ) : job.printStatus === "PRINTED" ? (
-                              <span className="text-[#15803d] font-bold text-xs">
-                                ✓ Printed
-                              </span>
-                            ) : job.printStatus === "CANCELLED" ? (
-                              <span className="text-slate-500 font-bold text-xs">
-                                Cancelled
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 text-xs">-</span>
-                            )}
-                          </div>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1.5">
+                          {(job.printStatus === "AWAITING_PAYMENT" || job.printStatus === "FAILED") && (
+                            <button
+                              type="button"
+                              onClick={() => handleApprove(job.id)}
+                              disabled={approvingId === job.id}
+                              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] text-white font-black text-xs shadow inline-flex items-center gap-1"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{job.printStatus === "FAILED" ? "Retry" : "Approve & Print"}</span>
+                            </button>
+                          )}
+                          {(job.printStatus === "AWAITING_PAYMENT" ||
+                            job.printStatus === "QUEUED" ||
+                            job.printStatus === "FAILED") && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelJob(job.id)}
+                              disabled={cancellingId === job.id}
+                              className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-xs inline-flex items-center gap-1"
+                              title="Cancel order & delete file"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Cancel</span>
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1279,545 +1481,10 @@ export default function ShopkeeperDashboard() {
               </div>
             )}
           </div>
-        ) : activeTab === "settings" ? (
-          /* TAB 2: SHOP RATES & PAYMENT SETTINGS */
-          <form onSubmit={handleSaveSettings} className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#ece3d2]">
-              <div>
-                <h2 className="text-xl font-black text-[#111114] flex items-center gap-2">
-                  <Sliders className="w-5 h-5 text-[#ff2e63]" />
-                  <span>Rates &amp; Payment Configuration</span>
-                </h2>
-                <p className="text-xs text-[#64748b] mt-1">
-                  Customize customer prices per page and set your UPI ID for direct bank deposits
-                </p>
-              </div>
+        )}
 
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 disabled:opacity-50 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-2"
-              >
-                {savingSettings ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Saving Changes...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>Save All Changes</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {settingsSuccess && (
-              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Shop rates and UPI details updated successfully! Customer upload portal reflects new prices instantly.</span>
-              </div>
-            )}
-
-            {/* Shop Identity & UPI ID */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-black uppercase text-[#111114]">
-                  Shop Display Name
-                </label>
-                <input
-                  type="text"
-                  value={shopName}
-                  onChange={(e) => setShopName(e.target.value)}
-                  className="w-full bg-[#fffdf8] border border-[#ece3d2] rounded-xl px-3.5 py-2.5 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                />
-                <p className="text-[10px] text-slate-400">Shown to customers on the upload portal &amp; receipts</p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-black uppercase text-[#111114]">
-                  Shop UPI ID (Direct Bank Deposit)
-                </label>
-                <input
-                  type="text"
-                  value={shopUpiId}
-                  onChange={(e) => setShopUpiId(e.target.value)}
-                  placeholder="e.g. sharma.cyber@upi or 9876543210@paytm"
-                  className="w-full bg-[#fffdf8] border border-[#ece3d2] rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                />
-                <p className="text-[10px] text-slate-400">Customer GPay / PhonePe / Paytm payments go directly here</p>
-              </div>
-            </div>
-
-            {/* Storefront Availability, Notice Banner & Shop Logo */}
-            <div className="p-4 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Store className="w-4 h-4 text-[#ff2e63]" />
-                  <h3 className="text-sm font-black text-[#111114]">
-                    Live Storefront Controls &amp; Branding
-                  </h3>
-                </div>
-                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-black">
-                  <input
-                    type="checkbox"
-                    checked={shopIsOpen}
-                    onChange={(e) => setShopIsOpen(e.target.checked)}
-                    className="w-4 h-4 accent-[#ff2e63] rounded"
-                  />
-                  <span className={shopIsOpen ? "text-emerald-700" : "text-red-600"}>
-                    {shopIsOpen ? "Shop Open (Accepting Orders)" : "Shop Closed (Orders Paused)"}
-                  </span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Printer Ink / Paper Status
-                  </label>
-                  <select
-                    value={inkStatus}
-                    onChange={(e) => setInkStatus(e.target.value)}
-                    className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                  >
-                    <option value="READY">Sab Theek (Ready for All Prints)</option>
-                    <option value="LOW_INK">Ink Kam Hai (Low Ink Alert)</option>
-                    <option value="PAPER_OUT">Paper Khatam (Refilling Tray)</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#ff2e63]" />
-                    <span>Apni Shop Ka Logo (Customer Portal &amp; QR)</span>
-                  </label>
-                  <div className="flex items-center gap-3">
-                    {logoUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={logoUrl}
-                        alt="Shop Logo Preview"
-                        className="w-10 h-10 rounded-xl object-cover border border-[#ece3d2] shrink-0"
-                      />
-                    )}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleLogoUpload}
-                      className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#fff2f5] file:text-[#ff2e63] hover:file:bg-[#ffe4eb]"
-                    />
-                    {logoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setLogoUrl("")}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold shrink-0"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                  <Megaphone className="w-3.5 h-3.5 text-[#ff5722]" />
-                  <span>Customer Notice Banner (Portal par dikhega)</span>
-                </label>
-                <input
-                  type="text"
-                  maxLength={240}
-                  value={noticeMessage}
-                  onChange={(e) => setNoticeMessage(e.target.value)}
-                  placeholder="e.g. Aaj sirf Black & White chalu hai ya 10% offer on 50+ pages"
-                  className="w-full bg-white border border-[#d1d5db] rounded-xl px-3.5 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                />
-              </div>
-            </div>
-
-            {/* Default Printer Selection (QR Se Print Auto-Routing) */}
-            <div className="p-4 rounded-2xl bg-[#fff9ec] border border-[#ece3d2] space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Printer className="w-4 h-4 text-[#ff2e63]" />
-                  <h3 className="text-sm font-black text-[#111114]">
-                    Default Physical Printers (Auto-Routing)
-                  </h3>
-                </div>
-                <span className="text-[10px] font-bold text-slate-500">
-                  {printers.length} synced from PC
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Default Black &amp; White Printer
-                  </label>
-                  <select
-                    value={defaultBwPrinter}
-                    onChange={(e) => setDefaultBwPrinter(e.target.value)}
-                    className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                  >
-                    <option value="">Auto-detect Laser / Brother</option>
-                    {printers.map((p) => (
-                      <option key={`bw_${p.id}`} value={p.name}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Default Colour Printer
-                  </label>
-                  <select
-                    value={defaultColorPrinter}
-                    onChange={(e) => setDefaultColorPrinter(e.target.value)}
-                    className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                  >
-                    <option value="">Auto-detect InkTank / Colour</option>
-                    {printers.map((p) => (
-                      <option key={`col_${p.id}`} value={p.name}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Pricing Matrix */}
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <IndianRupee className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-sm font-black text-[#111114]">Per-Page Rate Card (प्रति पेज दर)</h3>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">A4 B&amp;W Single (एक तरफ)</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      value={rates.bwSingle}
-                      onChange={(e) => setRates({ ...rates, bwSingle: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">A4 B&amp;W Duplex (दोनों तरफ)</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      value={rates.bwDuplex}
-                      onChange={(e) => setRates({ ...rates, bwDuplex: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">A4 Colour Single (कलर)</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="1"
-                      value={rates.colorSingle}
-                      onChange={(e) => setRates({ ...rates, colorSingle: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">A4 Colour Duplex (दोनों तरफ)</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="1"
-                      value={rates.colorDuplex}
-                      onChange={(e) => setRates({ ...rates, colorDuplex: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">Legal Paper (लीगल पेपर)</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      value={rates.legalBw}
-                      onChange={(e) => setRates({ ...rates, legalBw: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">A3 B&amp;W Print</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="1"
-                      value={rates.a3Bw}
-                      onChange={(e) => setRates({ ...rates, a3Bw: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">A3 Colour Print</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="1"
-                      value={rates.a3Color}
-                      onChange={(e) => setRates({ ...rates, a3Color: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">4×6 Photo Print</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="1"
-                      value={rates.photo4x6}
-                      onChange={(e) => setRates({ ...rates, photo4x6: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-1.5">
-                  <div className="text-xs font-bold text-slate-700">Minimum Order (न्यूनतम शुल्क)</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-black text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="1"
-                      value={rates.minOrder}
-                      onChange={(e) => setRates({ ...rates, minOrder: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-white border border-[#d1d5db] rounded-lg px-2.5 py-1.5 text-xs font-black text-[#111114] focus:outline-none focus:border-[#ff2e63]"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Per-Shop Razorpay Gateway Settings */}
-            <div className="p-5 rounded-2xl bg-[#17171b] text-white space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-[#ffd22e]" />
-                  <span className="text-sm font-black">Your Razorpay Payment Gateway (0% Commission)</span>
-                </div>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black self-start sm:self-auto ${
-                    hasRazorpayKeys
-                      ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
-                      : "bg-amber-500/20 text-amber-300 border-amber-500/30"
-                  }`}
-                >
-                  {hasRazorpayKeys
-                    ? "Your Merchant Keys Active ✓"
-                    : "Optional • Connect to Receive Online Payouts Directly"}
-                </span>
-              </div>
-
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Paste your own Razorpay Key ID &amp; Secret (works with Individual / Unregistered Business PAN + savings bank). When connected, customer UPI/card payments go directly into your Razorpay account.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-bold text-slate-300">
-                    Razorpay Key ID
-                  </label>
-                  <input
-                    type="text"
-                    value={razorpayKeyId}
-                    onChange={(e) => setRazorpayKeyId(e.target.value)}
-                    placeholder="rzp_live_... or rzp_test_..."
-                    className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#ffd22e]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-bold text-slate-300">
-                    Razorpay Key Secret
-                  </label>
-                  <input
-                    type="password"
-                    value={razorpayKeySecret}
-                    onChange={(e) => setRazorpayKeySecret(e.target.value)}
-                    placeholder="Enter Key Secret"
-                    className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#ffd22e]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-bold text-slate-300">
-                    Webhook Secret (Optional)
-                  </label>
-                  <input
-                    type="password"
-                    value={razorpayWebhookSecret}
-                    onChange={(e) => setRazorpayWebhookSecret(e.target.value)}
-                    placeholder={
-                      hasWebhookSecret
-                        ? "•••••••• (saved — leave blank to keep)"
-                        : "Webhook signing secret"
-                    }
-                    className="w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#ffd22e]"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-mono">Webhook Endpoint: /api/webhooks/razorpay</span>
-                  <Link href="/setup-guide" className="text-[#ffd22e] hover:underline font-bold">
-                    Razorpay Setup Guide ↗
-                  </Link>
-                </div>
-                {hasRazorpayKeys && (
-                  confirmClearRazorpay ? (
-                    <div className="flex items-center gap-2 self-start sm:self-auto">
-                      <button
-                        type="button"
-                        onClick={handleClearRazorpayKeys}
-                        disabled={savingSettings}
-                        className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold"
-                      >
-                        Confirm Remove
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearRazorpay(false)}
-                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 font-bold"
-                      >
-                        Keep
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearRazorpay(true)}
-                      className="px-3 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 font-bold self-start sm:self-auto"
-                    >
-                      Clear Saved Razorpay Keys
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-
-            {/* Subscription Renewal & Change Password Row */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
-              <div className="p-4 rounded-2xl bg-[#fff9ec] border border-[#ece3d2] flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#ff2e63]" />
-                    <h3 className="text-sm font-black text-[#111114]">
-                      Subscription Plan &amp; Billing
-                    </h3>
-                  </div>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Current Plan: <b className="text-[#111114]">{shopPlan}</b>
-                    {subscriptionExpiresAt
-                      ? ` • Expires ${new Date(subscriptionExpiresAt).toLocaleDateString("en-IN")}`
-                      : ""}
-                  </p>
-                </div>
-                <Link
-                  href={`/setup-payment/${encodeURIComponent(shopId)}?plan=${shopPlan === "FREE_TRIAL" ? "BASIC" : shopPlan}`}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black transition"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#ffd22e]" />
-                  <span>Renew or Upgrade Plan →</span>
-                </Link>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] space-y-3">
-                <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#ff2e63]" />
-                  <h3 className="text-sm font-black text-[#111114]">Change Shop Password</h3>
-                </div>
-                {passMessage && (
-                  <div
-                    className={`p-2 rounded-lg text-xs font-bold ${
-                      passMessage.type === "ok"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : "bg-red-50 text-red-700 border border-red-200"
-                    }`}
-                  >
-                    {passMessage.text}
-                  </div>
-                )}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="password"
-                    placeholder="Current password"
-                    value={currentPass}
-                    onChange={(e) => setCurrentPass(e.target.value)}
-                    className="bg-white border border-[#d1d5db] rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
-                  />
-                  <input
-                    type="password"
-                    placeholder="New password"
-                    value={newPass}
-                    onChange={(e) => setNewPass(e.target.value)}
-                    className="bg-white border border-[#d1d5db] rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
-                  />
-                  <input
-                    type="password"
-                    placeholder="Confirm new password"
-                    value={confirmPass}
-                    onChange={(e) => setConfirmPass(e.target.value)}
-                    className="bg-white border border-[#d1d5db] rounded-xl px-2.5 py-2 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handlePasswordChange}
-                  disabled={changingPass}
-                  className="px-4 py-2 rounded-xl bg-[#ff2e63] hover:opacity-95 disabled:opacity-50 text-white text-xs font-black transition"
-                >
-                  {changingPass ? "Updating Password..." : "Update Password"}
-                </button>
-              </div>
-            </div>
-          </form>
-        ) : (
-          /* TAB 3: REPORTS & DAYBOOK */
+        {/* ==================== TAB 3: REPORTS & DAYBOOK ==================== */}
+        {activeTab === "reports" && (
           <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ece3d2]">
               <div>
@@ -1826,7 +1493,7 @@ export default function ShopkeeperDashboard() {
                   <span>Daily Accounting &amp; Daybook</span>
                 </h2>
                 <p className="text-xs text-[#64748b] mt-1">
-                  Track Cash vs. Online UPI earnings, paper count, and export CSV reports
+                  Track Cash vs. Online UPI/Razorpay earnings, printed volume, and export CSV
                 </p>
               </div>
 
@@ -1838,20 +1505,17 @@ export default function ShopkeeperDashboard() {
                       type="button"
                       onClick={() => setReportRange(r)}
                       className={`px-3 py-1.5 rounded-lg transition ${
-                        reportRange === r
-                          ? "bg-white shadow text-[#111114] font-black"
-                          : "text-slate-500 hover:text-black"
+                        reportRange === r ? "bg-white shadow text-[#111114] font-black" : "text-slate-500"
                       }`}
                     >
                       {r === "today" ? "Today" : r === "7d" ? "Last 7 Days" : "All Time"}
                     </button>
                   ))}
                 </div>
-
                 <button
                   type="button"
                   onClick={exportDaybookCsv}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] hover:opacity-95 text-white font-black text-xs shadow-md transition flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#10b981] to-[#059669] text-white font-black text-xs shadow flex items-center gap-1.5"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   <span>Export CSV Daybook</span>
@@ -1859,390 +1523,924 @@ export default function ShopkeeperDashboard() {
               </div>
             </div>
 
-            {/* Financial Breakdown Grid */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-4 rounded-2xl bg-[#fff9ec] border border-[#ece3d2]">
                 <div className="text-[11px] font-bold text-slate-600">Total Collected</div>
-                <div className="text-2xl font-black text-[#ff2e63] mt-1">
-                  ₹{reportTotalRevenue.toFixed(2)}
-                </div>
-                <div className="text-[10px] text-slate-500 mt-1 font-bold">
-                  {reportPaidJobs.length} paid orders
-                </div>
+                <div className="text-2xl font-black text-[#ff2e63] mt-1">₹{reportTotalRevenue.toFixed(2)}</div>
+                <div className="text-[10px] text-slate-500 mt-1 font-bold">{reportPaidJobs.length} paid orders</div>
               </div>
-
               <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
                 <div className="text-[11px] font-bold text-emerald-800">Online UPI / Razorpay</div>
-                <div className="text-2xl font-black text-emerald-700 mt-1">
-                  ₹{reportUpiRevenue.toFixed(2)}
-                </div>
-                <div className="text-[10px] text-emerald-600 mt-1 font-bold">
-                  0% fee direct to bank
-                </div>
+                <div className="text-2xl font-black text-emerald-700 mt-1">₹{reportUpiRevenue.toFixed(2)}</div>
+                <div className="text-[10px] text-emerald-600 mt-1 font-bold">0% commission</div>
               </div>
-
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
                 <div className="text-[11px] font-bold text-amber-800">Cash / Counter QR</div>
-                <div className="text-2xl font-black text-amber-700 mt-1">
-                  ₹{reportCashRevenue.toFixed(2)}
-                </div>
-                <div className="text-[10px] text-amber-700 mt-1 font-bold">
-                  Approved at counter
-                </div>
+                <div className="text-2xl font-black text-amber-700 mt-1">₹{reportCashRevenue.toFixed(2)}</div>
+                <div className="text-[10px] text-amber-700 mt-1 font-bold">Approved at counter</div>
               </div>
-
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
                 <div className="text-[11px] font-bold text-slate-600">Paper Usage</div>
-                <div className="text-2xl font-black text-[#111114] mt-1">
-                  {reportBwPages + reportColorPages} pgs
-                </div>
+                <div className="text-2xl font-black text-slate-800 mt-1">{reportBwPages + reportColorPages} pgs</div>
                 <div className="text-[10px] text-slate-500 mt-1 font-bold">
                   {reportBwPages} B&amp;W • {reportColorPages} Colour
                 </div>
               </div>
             </div>
 
-            {/* Transaction Ledger */}
-            {filteredReportJobs.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-500 font-bold bg-[#fffdf8] rounded-2xl border border-[#ece3d2]">
-                No print transactions recorded for this period yet.
-              </div>
-            ) : (
-              <div className="overflow-x-auto border border-[#ece3d2] rounded-2xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#17171b] text-white uppercase text-[10px]">
-                    <tr>
-                      <th className="py-2.5 px-4">Token</th>
-                      <th className="py-2.5 px-4">Time</th>
-                      <th className="py-2.5 px-4">File</th>
-                      <th className="py-2.5 px-4">Volume</th>
-                      <th className="py-2.5 px-4">Mode</th>
-                      <th className="py-2.5 px-4">Status</th>
-                      <th className="py-2.5 px-4 text-right">Amount</th>
+            <div className="border border-[#ece3d2] rounded-2xl overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-[#ece3d2] text-slate-500 font-black">
+                  <tr>
+                    <th className="py-3 px-4">Token</th>
+                    <th className="py-3 px-4">Time</th>
+                    <th className="py-3 px-4">File</th>
+                    <th className="py-3 px-4">Printed Pgs</th>
+                    <th className="py-3 px-4">Mode</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ece3d2]">
+                  {filteredReportJobs.slice(0, 25).map((j) => (
+                    <tr key={j.id} className="hover:bg-[#fffdf8]">
+                      <td className="py-3 px-4 font-mono font-bold text-[#ff2e63]">{j.id}</td>
+                      <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
+                        {new Date(j.createdAt).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-[#111114] max-w-[180px] truncate" title={j.originalFileName}>
+                        {j.originalFileName}
+                      </td>
+                      <td className="py-3 px-4">
+                        {countPagesInRange(j.pageRange, j.totalPages) * j.copies}
+                      </td>
+                      <td className="py-3 px-4">{j.paymentMethod}</td>
+                      <td className="py-3 px-4 font-bold">{j.printStatus}</td>
+                      <td className="py-3 px-4 text-right font-black">₹{j.totalAmount.toFixed(2)}</td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#ece3d2]">
-                    {filteredReportJobs.map((job) => {
-                      const printedPages =
-                        countPagesInRange(job.pageRange, job.totalPages) * job.copies;
-                      return (
-                        <tr key={`rep_${job.id}`} className="hover:bg-[#fffdf8]">
-                          <td className="py-2.5 px-4 font-mono font-bold text-[#ff2e63] whitespace-nowrap">
-                            {job.id}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">
-                            {new Date(job.createdAt).toLocaleString("en-IN", {
-                              day: "2-digit",
-                              month: "short",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </td>
-                          <td
-                            className="py-2.5 px-4 font-bold max-w-[180px] truncate"
-                            title={job.originalFileName}
-                          >
-                            {job.originalFileName}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
-                            {printedPages} pgs ({job.isColor ? "Colour" : "B&W"})
-                            {job.pageRange && job.pageRange !== "all" ? ` · p.${job.pageRange}` : ""}
-                          </td>
-                          <td className="py-2.5 px-4 font-bold whitespace-nowrap">
-                            {job.paymentMethod === "PAY_AT_COUNTER" ? "Counter" : job.paymentMethod}
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                job.printStatus === "CANCELLED"
-                                  ? "bg-slate-200 text-slate-600"
-                                  : job.paymentStatus === "PAID" || job.printStatus === "PRINTED"
-                                  ? "bg-[#dcfce7] text-[#15803d]"
-                                  : "bg-[#fef3c7] text-[#b45309]"
-                              }`}
-                            >
-                              {job.printStatus === "CANCELLED"
-                                ? "CANCELLED"
-                                : job.paymentStatus === "PAID" || job.printStatus === "PRINTED"
-                                ? "PAID"
-                                : "UNPAID"}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-black whitespace-nowrap">
-                            ₹{job.totalAmount.toFixed(2)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                  ))}
+                  {filteredReportJobs.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-400">
+                        No transactions in this range.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
-      </main>
 
-      {/* 3. PRINTABLE COUNTER STANDEE MODAL */}
-      {showStandee && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:static print:bg-white print:p-0 print:backdrop-blur-none">
-          <div className="bg-white text-[#111114] rounded-3xl max-w-sm w-full max-h-[90vh] overflow-y-auto p-6 text-center shadow-2xl relative border-4 border-[#ff2e63] print:max-h-none print:overflow-visible print:shadow-none print:mx-auto">
-            <button
-              onClick={() => setShowStandee(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-800 text-sm font-black print:hidden"
-              aria-label="Close standee modal"
-            >
-              ✕
-            </button>
-
-            <div className="inline-block px-3 py-1 rounded-full bg-[#fff2f5] text-[#ff2e63] text-xs font-black mb-2">
-              SELF-SERVICE XEROX COUNTER
+        {/* ==================== TAB 4: PAYMENT SETUP ==================== */}
+        {activeTab === "payments" && (
+          <form onSubmit={handleSavePaymentSetup} className="space-y-6">
+            {/* Visual Setup Guide Hero Banner */}
+            <div className="bg-gradient-to-r from-[#17171b] to-[#272730] text-white rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase text-[#ffd22e]">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>0% Commission Direct Settlement</span>
+                </div>
+                <h2 className="text-xl font-black">Payment Setup &amp; Razorpay Guide</h2>
+                <p className="text-xs text-slate-300 max-w-xl">
+                  Accept Counter Cash, Direct UPI, or automated online payments settled directly into your own Razorpay account.
+                </p>
+              </div>
+              <Link
+                href="/setup-guide"
+                target="_blank"
+                className="px-4 py-2.5 rounded-xl bg-[#ffd22e] hover:bg-[#fbbf24] text-[#111114] font-black text-xs inline-flex items-center gap-1.5 shrink-0"
+              >
+                <span>Open Full Visual Guide ↗</span>
+              </Link>
             </div>
 
-            {logoUrl && (
-              <div className="mb-2">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={logoUrl}
-                  alt={shopName}
-                  className="w-12 h-12 rounded-2xl object-cover border border-[#ece3d2] mx-auto shadow-sm"
-                />
-              </div>
-            )}
-
-            <h3 className="text-xl font-black text-[#111114]">
-              {shopName}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Scan with your Phone Camera or Google Lens
-            </p>
-
-            <div className="my-4 p-4 bg-[#fffdf8] rounded-2xl border-2 border-dashed border-[#ff2e63] inline-block shadow-inner min-w-[232px] min-h-[232px] flex items-center justify-center">
-              {qrError ? (
-                <div className="w-52 h-52 flex flex-col items-center justify-center gap-2 text-xs text-red-600 font-bold">
-                  <AlertCircle className="w-6 h-6" />
-                  <span>Failed to load QR code</span>
+            {/* 3 Payment Mode Cards */}
+            <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 shadow-sm space-y-4">
+              <h3 className="text-sm font-black text-[#111114]">
+                1. Choose How Customers Can Pay You
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  {
+                    id: "BOTH" as const,
+                    title: "Online + Counter",
+                    desc: "Customers can pay online via UPI/Cards OR pay cash at your counter.",
+                  },
+                  {
+                    id: "ONLINE_ONLY" as const,
+                    title: "Online Only",
+                    desc: "Customers must pay online first before jobs enter your print queue.",
+                  },
+                  {
+                    id: "COUNTER_ONLY" as const,
+                    title: "Counter Cash Only",
+                    desc: "Best while waiting 1–3 days for Razorpay KYC approval.",
+                  },
+                ].map((m) => (
                   <button
+                    key={m.id}
                     type="button"
-                    onClick={() => {
-                      setQrError(false);
-                      setQrLoading(true);
-                      setQrRetryKey((k) => k + 1);
-                    }}
-                    className="px-3 py-1 rounded-lg bg-[#ff2e63] text-white font-bold"
+                    onClick={() => setPaymentMode(m.id)}
+                    className={`p-4 rounded-2xl border-2 text-left transition ${
+                      paymentMode === m.id
+                        ? "border-[#ff2e63] bg-[#fff2f5]"
+                        : "border-[#ece3d2] bg-[#fffdf8] hover:border-slate-300"
+                    }`}
                   >
-                    Retry QR
+                    <div className="font-black text-xs text-[#111114]">{m.title}</div>
+                    <div className="text-[11px] text-slate-500 mt-1">{m.desc}</div>
                   </button>
-                </div>
-              ) : (
-                <div className="relative w-52 h-52 flex items-center justify-center">
-                  {qrLoading && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-[#fffdf8]">
-                      <RefreshCw className="w-6 h-6 text-[#ff2e63] animate-spin" />
-                    </div>
-                  )}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    key={`${shopSlug}_${qrRetryKey}`}
-                    src={`/api/qr/${encodeURIComponent(shopSlug)}?v=${qrRetryKey}`}
-                    alt="Counter Print QR"
-                    onLoad={() => setQrLoading(false)}
-                    onError={() => {
-                      setQrLoading(false);
-                      setQrError(true);
-                    }}
-                    className="w-52 h-52 mx-auto object-contain"
+                ))}
+              </div>
+            </div>
+
+            {paymentMode !== "COUNTER_ONLY" && (
+              <>
+                {/* Direct Shop UPI */}
+                <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 shadow-sm space-y-3">
+                  <h3 className="text-sm font-black text-[#111114]">2. Direct Shop UPI VPA (Optional)</h3>
+                  <p className="text-xs text-slate-500">
+                    Used to generate a 1-tap UPI QR for customers if Razorpay is not yet connected.
+                  </p>
+                  <input
+                    type="text"
+                    placeholder="e.g. 9876543210@paytm or shopname@okicici"
+                    value={shopUpiId}
+                    onChange={(e) => setShopUpiId(e.target.value)}
+                    className="w-full max-w-md bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3.5 py-2.5 text-xs font-bold focus:outline-none focus:border-[#ff2e63]"
                   />
                 </div>
+
+                {/* Inline Step-by-Step Razorpay Guide Accordion */}
+                <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 shadow-sm space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowRazorpayGuide((v) => !v)}
+                    className="w-full flex items-center justify-between text-left"
+                  >
+                    <div>
+                      <h3 className="text-sm font-black text-[#111114]">
+                        3. How to Get Your Razorpay Keys (Step-by-Step)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Works with Individual / Unregistered Business (just PAN Card + Savings Account)
+                      </p>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-[#ff2e63] transition-transform ${
+                        showRazorpayGuide ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {showRazorpayGuide && (
+                    <div className="pt-3 border-t border-[#ece3d2] space-y-3 text-xs text-slate-700">
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <span className="font-black text-amber-900">Website URL to enter on Razorpay: </span>
+                          <code className="font-mono font-bold text-[#ff2e63]">{siteBaseUrl}</code>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copyText(siteBaseUrl, () => {
+                                setCopiedSiteUrl(true);
+                                setTimeout(() => setCopiedSiteUrl(false), 1800);
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-bold text-[11px]"
+                          >
+                            {copiedSiteUrl ? "Copied ✓" : "Copy URL"}
+                          </button>
+                          <a
+                            href="https://dashboard.razorpay.com/signup"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2.5 py-1 rounded-lg bg-[#111114] text-white font-bold text-[11px]"
+                          >
+                            Open Razorpay ↗
+                          </a>
+                        </div>
+                      </div>
+
+                      <ol className="list-decimal pl-5 space-y-1.5 leading-relaxed">
+                        <li>Sign up at <strong>dashboard.razorpay.com</strong> and select <strong>Individual / Unregistered Business</strong> (no GST needed).</li>
+                        <li>Enter PAN, Savings Bank Account + IFSC, choose <strong>Website</strong> (paste URL above), and select category <strong>Printing / Photocopy Services</strong>.</li>
+                        <li>Complete DigiLocker Aadhaar KYC. <em>(Review takes 1–3 days; keep Payment Mode on <strong>Counter Cash Only</strong> meanwhile.)</em></li>
+                        <li>Once approved, switch the top toggle from Test Mode to <strong>Live Mode</strong>.</li>
+                        <li>Open <strong>Account &amp; Settings → API Keys → Generate Live Key</strong>.</li>
+                        <li>Copy <strong>Key ID</strong> (must start with <code>rzp_live_</code>) and <strong>Key Secret</strong> immediately (Secret is shown only once).</li>
+                      </ol>
+                    </div>
+                  )}
+
+                  {/* Key ID & Secret Inputs */}
+                  <div className="pt-3 border-t border-[#ece3d2] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-black text-[#111114]">
+                        Razorpay Merchant Credentials
+                      </span>
+                      {hasRazorpayKeys && (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                            isTestRazorpayKey
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {isTestRazorpayKey ? "⚠️ Test Key Active (No Real Money)" : "Live Merchant Keys Active ✓"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Razorpay Key ID
+                        </label>
+                        <input
+                          type="text"
+                          value={razorpayKeyId}
+                          onChange={(e) => setRazorpayKeyId(e.target.value)}
+                          placeholder="rzp_live_..."
+                          className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#ff2e63]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Razorpay Key Secret
+                        </label>
+                        <input
+                          type="password"
+                          value={razorpayKeySecret}
+                          onChange={(e) => setRazorpayKeySecret(e.target.value)}
+                          placeholder={hasRazorpayKeys ? "•••••••• (leave blank to keep)" : "Enter Key Secret"}
+                          className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#ff2e63]"
+                        />
+                      </div>
+                    </div>
+
+                    {verifyMsg && (
+                      <div
+                        className={`p-2.5 rounded-xl text-xs font-bold ${
+                          verifyMsg.type === "ok"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-red-50 text-red-700 border border-red-200"
+                        }`}
+                      >
+                        {verifyMsg.text}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleVerifyRazorpayKeys}
+                          disabled={verifyingKeys}
+                          className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-black"
+                        >
+                          {verifyingKeys ? "Testing Keys..." : "Verify Credentials"}
+                        </button>
+                        {hasRazorpayKeys && !confirmClearKeys && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearKeys(true)}
+                            className="px-3.5 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold"
+                          >
+                            Clear Saved Keys
+                          </button>
+                        )}
+                        {confirmClearKeys && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleClearRazorpayKeys}
+                              className="px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-black"
+                            >
+                              Confirm Clear
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearKeys(false)}
+                              className="px-2.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedWebhook((v) => !v)}
+                        className="text-[11px] font-bold text-slate-500 hover:text-[#ff2e63]"
+                      >
+                        {showAdvancedWebhook ? "Hide Advanced Webhook ▲" : "Advanced: Backup Webhook ▼"}
+                      </button>
+                    </div>
+
+                    {showAdvancedWebhook && (
+                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-slate-700 break-all">
+                            Webhook URL: <strong>{webhookFullUrl}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copyText(webhookFullUrl, () => {
+                                setCopiedWebhook(true);
+                                setTimeout(() => setCopiedWebhook(false), 1800);
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold"
+                          >
+                            {copiedWebhook ? "Copied ✓" : "Copy URL"}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Enable events <code>payment.captured</code> and <code>order.paid</code> in Razorpay Webhooks, then paste the signing secret below:
+                        </p>
+                        <input
+                          type="password"
+                          value={razorpayWebhookSecret}
+                          onChange={(e) => setRazorpayWebhookSecret(e.target.value)}
+                          placeholder={
+                            hasWebhookSecret
+                              ? "•••••••• (saved — leave blank to keep)"
+                              : "Optional Webhook Signing Secret"
+                          }
+                          className="w-full max-w-md bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-6 py-3 rounded-2xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingSettings ? "Saving..." : "Save Payment Settings"}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* ==================== TAB 5: SET PRICE ==================== */}
+        {activeTab === "pricing" && (
+          <form onSubmit={handleSavePrices} className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ece3d2]">
+              <div>
+                <h2 className="text-xl font-black text-[#111114] flex items-center gap-2">
+                  <IndianRupee className="w-5 h-5 text-[#ff2e63]" />
+                  <span>Set Per-Page Print Prices</span>
+                </h2>
+                <p className="text-xs text-[#64748b] mt-1">
+                  Changes sync immediately to your customer QR scan portal
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingSettings ? "Saving..." : "Save Print Prices"}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[
+                { key: "bwSingle" as const, label: "A4 B&W (Single Side)", min: 0.5 },
+                { key: "bwDuplex" as const, label: "A4 B&W (Duplex / 2-Side)", min: 0.5 },
+                { key: "colorSingle" as const, label: "A4 Colour (Single Side)", min: 1 },
+                { key: "colorDuplex" as const, label: "A4 Colour (Duplex / 2-Side)", min: 1 },
+                { key: "legalBw" as const, label: "Legal B&W (Per Page)", min: 0.5 },
+                { key: "a3Bw" as const, label: "A3 B&W (Per Page)", min: 1 },
+                { key: "a3Color" as const, label: "A3 Colour (Per Page)", min: 1 },
+                { key: "photo4x6" as const, label: "4×6 Glossy Photo Sheet", min: 1 },
+                { key: "minOrder" as const, label: "Minimum Order Floor (₹)", min: 0 },
+              ].map((item) => (
+                <div key={item.key} className="p-4 rounded-2xl bg-[#fffdf8] border border-[#ece3d2]">
+                  <label className="block text-xs font-bold text-slate-600 mb-1.5">{item.label}</label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-black text-slate-400">₹</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={item.min}
+                      value={rates[item.key]}
+                      onChange={(e) =>
+                        setRates({ ...rates, [item.key]: parseFloat(e.target.value) || 0 })
+                      }
+                      className="w-full bg-white border border-[#d1d5db] rounded-xl px-3 py-2 font-black text-sm focus:outline-none focus:border-[#ff2e63]"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </form>
+        )}
+
+        {/* ==================== TAB 6: SHOP SETTINGS ==================== */}
+        {activeTab === "settings" && (
+          <form onSubmit={handleSaveShopSettings} className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ece3d2]">
+              <div>
+                <h2 className="text-xl font-black text-[#111114] flex items-center gap-2">
+                  <Store className="w-5 h-5 text-[#ff2e63]" />
+                  <span>Shop Profile &amp; Printer Routing</span>
+                </h2>
+                <p className="text-xs text-[#64748b] mt-1">
+                  Update customer-facing shop details, logo, and default B&amp;W/Colour printers
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingSettings ? "Saving..." : "Save Shop Settings"}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-black text-[#111114] mb-1.5">Shop Display Name</label>
+                <input
+                  type="text"
+                  required
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                  className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:border-[#ff2e63]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-black text-[#111114] mb-1.5">Support Mobile / WhatsApp</label>
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={shopPhone}
+                  onChange={(e) => setShopPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:border-[#ff2e63]"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-black text-[#111114] mb-1.5">Shop Address / Landmark</label>
+                <input
+                  type="text"
+                  value={shopAddress}
+                  onChange={(e) => setShopAddress(e.target.value)}
+                  placeholder="Shown on customer QR portal header"
+                  className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:border-[#ff2e63]"
+                />
+              </div>
+            </div>
+
+            {/* Shop Logo */}
+            <div className="p-4 rounded-2xl bg-[#fffdf8] border border-[#ece3d2] flex flex-wrap items-center gap-4">
+              <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden">
+                {logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                ) : (
+                  <ImageIcon className="w-5 h-5 text-slate-400" />
+                )}
+              </div>
+              <label className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer">
+                <span>Upload Shop Logo</span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} className="hidden" />
+              </label>
+              {logoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLogoUrl("")}
+                  className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-xs font-bold"
+                >
+                  Remove Logo
+                </button>
               )}
             </div>
 
-            <div className="space-y-1.5 text-xs text-slate-700 font-bold text-left bg-[#fff9ec] p-3 rounded-xl border border-[#ece3d2]">
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded-full bg-[#ff2e63] text-white flex items-center justify-center text-[10px] font-black">
-                  1
-                </span>
-                <span>QR scan karein aur file upload karein</span>
+            {/* Printer Routing */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-black text-[#111114] mb-1.5">Default B&amp;W Printer</label>
+                <select
+                  value={defaultBwPrinter}
+                  onChange={(e) => setDefaultBwPrinter(e.target.value)}
+                  className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3.5 py-2.5 text-xs font-bold"
+                >
+                  <option value="">-- System Default --</option>
+                  {printers.map((p) => (
+                    <option key={p.id} value={p.name}>{p.name}</option>
+                  ))}
+                </select>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded-full bg-[#ff2e63] text-white flex items-center justify-center text-[10px] font-black">
-                  2
-                </span>
-                <span>Single / Duplex &amp; B&amp;W / Colour chunein</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-4 h-4 rounded-full bg-[#ff2e63] text-white flex items-center justify-center text-[10px] font-black">
-                  3
-                </span>
-                <span>Online ya counter par pay karein aur print lein</span>
+              <div>
+                <label className="block text-xs font-black text-[#111114] mb-1.5">Default Colour Printer</label>
+                <select
+                  value={defaultColorPrinter}
+                  onChange={(e) => setDefaultColorPrinter(e.target.value)}
+                  className="w-full bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3.5 py-2.5 text-xs font-bold"
+                >
+                  <option value="">-- System Default --</option>
+                  {printers.map((p) => (
+                    <option key={p.id} value={p.name}>{p.name}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
-            <div className="mt-4 space-y-2 print:hidden">
-              <div className="grid grid-cols-2 gap-2">
+            {/* Connected Computer */}
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs space-y-0.5">
+                <div className="font-black text-[#111114]">Connected Shop Computer</div>
+                <div className="text-slate-600">
+                  {agentConnected
+                    ? `Online now on ${agentMachineName || "Shop PC"}`
+                    : agentLastSeenAt
+                    ? `Last active on ${agentMachineName || "Shop PC"} at ${new Date(agentLastSeenAt).toLocaleString("en-IN")}`
+                    : "No Windows PC connected yet."}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDisconnectAgent}
+                disabled={disconnectingAgent}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-red-700 text-xs font-black"
+              >
+                {disconnectingAgent ? "Disconnecting..." : "Disconnect Computer & Rotate Token"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* ==================== TAB 7: QR & DOWNLOADS ==================== */}
+        {activeTab === "qr" && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Printable QR Standee Card */}
+            <div className="bg-white border-4 border-[#111114] rounded-3xl p-6 text-center shadow-xl space-y-4 print:shadow-none">
+              <div className="font-black text-xl text-[#111114]">{shopName}</div>
+              <div className="text-xs font-bold text-[#ff2e63] uppercase tracking-widest">
+                Scan QR to Print Instantly
+              </div>
+
+              <div className="bg-white p-3 rounded-2xl border-2 border-[#ece3d2] inline-block">
+                {qrError ? (
+                  <div className="w-52 h-52 flex flex-col items-center justify-center gap-2 text-xs text-red-600 font-bold">
+                    <AlertCircle className="w-6 h-6" />
+                    <span>Failed to load QR</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQrError(false);
+                        setQrLoading(true);
+                        setQrRetryKey((k) => k + 1);
+                      }}
+                      className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px]"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative w-52 h-52 mx-auto flex items-center justify-center">
+                    {qrLoading && <RefreshCw className="w-6 h-6 text-[#ff2e63] animate-spin absolute" />}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      key={`${shopSlug}_${qrRetryKey}`}
+                      src={`/api/qr/${encodeURIComponent(shopSlug)}?v=${qrRetryKey}`}
+                      alt="Counter Print QR"
+                      onLoad={() => setQrLoading(false)}
+                      onError={() => {
+                        setQrLoading(false);
+                        setQrError(true);
+                      }}
+                      className="w-52 h-52 object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="text-[11px] font-mono text-slate-600 break-all bg-[#fff9ec] px-3 py-2 rounded-xl border border-[#ece3d2]">
+                {portalUrl}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(portalUrl, () => {
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 1800);
+                    })
+                  }
+                  className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-black flex items-center justify-center gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{copiedLink ? "Link Copied ✓" : "Copy Print Link"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white text-xs font-black flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Counter Poster</span>
+                </button>
                 <a
                   href={`/api/qr/${shopSlug}?format=png&download=1`}
                   download={`PrintFlow-QR-${shopSlug}.png`}
-                  className="py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white font-black text-xs shadow transition flex items-center justify-center gap-1.5"
+                  className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black flex items-center justify-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>QR PNG</span>
+                  <span>Download PNG</span>
                 </a>
                 <a
                   href={`/api/qr/${shopSlug}?format=svg&download=1`}
                   download={`PrintFlow-QR-${shopSlug}.svg`}
-                  className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#111114] font-black text-xs border border-slate-300 transition flex items-center justify-center gap-1.5"
+                  className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black flex items-center justify-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>QR SVG</span>
+                  <span>Download SVG</span>
                 </a>
+              </div>
+            </div>
+
+            {/* Windows Agent Download Card */}
+            <div className="bg-[#17171b] text-white rounded-3xl p-6 space-y-5 shadow-xl print:hidden">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#ff2e63] to-[#ff5722] flex items-center justify-center">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black">PrintFlow Windows Agent</h3>
+                  <p className="text-xs text-slate-400">
+                    Standalone .exe bundled • Zero Node.js needed
+                  </p>
+                </div>
+              </div>
+
+              <ol className="list-decimal pl-5 space-y-2 text-xs text-slate-300">
+                <li>Download your pre-configured <strong>.zip</strong> below (contains <code>PrintFlow-Agent.exe</code> and your shop&apos;s <code>config.json</code>).</li>
+                <li>Extract the zip into a permanent folder (e.g. <code>C:\PrintFlow-Agent</code>).</li>
+                <li>Double-click <strong>install-autostart.bat</strong> once — it starts silently in the background and auto-runs on every PC restart.</li>
+              </ol>
+
+              <a
+                href={`/api/agent/download?shopId=${encodeURIComponent(shopId)}`}
+                download={`PrintFlow-Agent-${shopSlug}.zip`}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download PrintFlow-Agent-{shopSlug}.zip</span>
+              </a>
+
+              <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-2 text-xs">
+                <div className="text-slate-400 font-bold">Agent Pairing Token:</div>
+                <div className="flex items-center justify-between gap-2">
+                  <code className="font-mono text-[#ffd22e] truncate">{agentToken}</code>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText(agentToken, () => {
+                        setCopiedToken(true);
+                        setTimeout(() => setCopiedToken(false), 1800);
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+                  >
+                    {copiedToken ? "Copied ✓" : "Copy"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 8: PLAN & BILLING ==================== */}
+        {activeTab === "billing" && (
+          <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ece3d2]">
+              <div>
+                <h2 className="text-xl font-black text-[#111114] flex items-center gap-2">
+                  <Crown className="w-5 h-5 text-amber-500" />
+                  <span>Subscription Plan &amp; Billing</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Active Plan: <strong className="text-[#ff2e63]">{shopPlan}</strong>
+                  {shopPlan === "LIFETIME"
+                    ? " • Never Expires"
+                    : subscriptionExpiresAt
+                    ? ` • Valid till ${new Date(subscriptionExpiresAt).toLocaleDateString("en-IN")}`
+                    : ""}
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-black">
+                <Tag className="w-3.5 h-3.5" />
+                <span>Use PRINT50 for 50% OFF</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                { id: "BASIC", name: "Monthly", price: "₹49", desc: "30 days unlimited prints" },
+                { id: "STANDARD", name: "6 Months", price: "₹249", desc: "180 days best saver" },
+                { id: "PRO", name: "1 Year", price: "₹499", desc: "365 days full access" },
+                { id: "LIFETIME", name: "Lifetime", price: "₹1499", desc: "Pay once, never expires" },
+              ].map((p) => (
+                <div
+                  key={p.id}
+                  className={`p-5 rounded-2xl border-2 flex flex-col justify-between space-y-4 ${
+                    shopPlan === p.id ? "border-[#ff2e63] bg-[#fff2f5]" : "border-[#ece3d2] bg-[#fffdf8]"
+                  }`}
+                >
+                  <div>
+                    <div className="text-xs font-black text-[#ff2e63] uppercase">
+                      {shopPlan === p.id ? "Current Plan" : "Upgrade / Renew"}
+                    </div>
+                    <div className="text-lg font-black text-[#111114] mt-1">{p.name}</div>
+                    <div className="text-2xl font-black text-[#111114] mt-1">{p.price}</div>
+                    <div className="text-xs text-slate-500 mt-1">{p.desc}</div>
+                  </div>
+                  <Link
+                    href={`/setup-payment/${encodeURIComponent(shopId)}?plan=${p.id}`}
+                    className="w-full py-2.5 rounded-xl bg-[#17171b] hover:bg-black text-white text-center text-xs font-black"
+                  >
+                    {shopPlan === p.id ? "Extend Plan →" : "Select Plan →"}
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 9: ACCOUNT & SECURITY ==================== */}
+        {activeTab === "account" && (
+          <div className="space-y-6">
+            {/* Change Password */}
+            <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 shadow-sm space-y-4">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#ff2e63]" />
+                <h2 className="text-base font-black text-[#111114]">Change Shop Password</h2>
+              </div>
+              {passMessage && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-bold ${
+                    passMessage.type === "ok"
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      : "bg-red-50 text-red-700 border border-red-200"
+                  }`}
+                >
+                  {passMessage.text}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="password"
+                  placeholder="Current password"
+                  value={currentPass}
+                  onChange={(e) => setCurrentPass(e.target.value)}
+                  className="bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold"
+                />
+                <input
+                  type="password"
+                  placeholder="New password (min 6 chars)"
+                  value={newPass}
+                  onChange={(e) => setNewPass(e.target.value)}
+                  className="bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold"
+                />
+                <input
+                  type="password"
+                  placeholder="Confirm new password"
+                  value={confirmPass}
+                  onChange={(e) => setConfirmPass(e.target.value)}
+                  className="bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-bold"
+                />
               </div>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg transition flex items-center justify-center gap-2"
+                onClick={handlePasswordChange}
+                disabled={changingPass}
+                className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black"
               >
-                <Printer className="w-4 h-4" />
-                <span>Print Counter Poster Standee</span>
+                {changingPass ? "Updating..." : "Update Password"}
               </button>
             </div>
-          </div>
-        </div>
-      )}
-      {/* 4. AGENT SETUP & PAIRING MODAL */}
-      {showAgentModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:hidden">
-          <div className="bg-[#121216] border border-[#262630] text-white rounded-3xl max-w-xl w-full p-6 shadow-2xl relative">
-            <button
-              onClick={() => setShowAgentModal(false)}
-              className="absolute top-5 right-5 text-slate-400 hover:text-white text-lg font-bold w-8 h-8 rounded-full bg-white/5 flex items-center justify-center"
+
+            {/* DPDP Data Export */}
+            <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 font-black text-base text-[#111114]">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Download Your Data (DPDP Act 2023)</span>
+                </div>
+                <p className="text-xs text-slate-600">
+                  Export a JSON copy of your shop profile, pricing rules, print job logs, and subscription history.
+                </p>
+              </div>
+              <a
+                href="/api/account/export"
+                className="px-5 py-2.5 rounded-xl bg-[#17171b] hover:bg-black text-white text-xs font-black inline-flex items-center gap-2 shrink-0"
+              >
+                <Download className="w-4 h-4 text-[#ffd22e]" />
+                <span>Download My Data (.json)</span>
+              </a>
+            </div>
+
+            {/* Permanent Account Deletion */}
+            <form
+              onSubmit={handleDeleteAccount}
+              className="bg-red-50 border-2 border-red-200 rounded-3xl p-6 space-y-4"
             >
-              ✕
-            </button>
-
-            {/* Modal Header */}
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#ff2e63] to-[#ff5722] flex items-center justify-center text-white shadow-lg">
-                <Printer className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-xl font-black text-white">
-                  Connect Shop PC &amp; Printers
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Zero setup • Silent physical printing • Works with all USB / Wi-Fi printers
-                </p>
-              </div>
-            </div>
-
-            {/* Live Hardware Status */}
-            <div className="mb-6 p-4 rounded-2xl bg-[#191920] border border-[#2a2a36]">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-300">Live Hardware Status:</span>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-black inline-flex items-center gap-1.5 ${
-                    printers.length > 0
-                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                      : "bg-amber-500/15 text-amber-400 border border-amber-500/30 animate-pulse"
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      printers.length > 0 ? "bg-emerald-400" : "bg-amber-400"
-                    }`}
-                  />
-                  {printers.length > 0 ? `${printers.length} Printers Detected Online` : "Waiting for Agent..."}
-                </span>
-              </div>
-
-              {printers.length > 0 ? (
-                <div className="grid grid-cols-2 gap-2 mt-2">
-                  {printers.map((p) => (
-                    <div
-                      key={p.id}
-                      className="p-2.5 rounded-xl bg-white/5 border border-white/10 flex items-center gap-2 text-xs"
-                    >
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span className="font-bold text-slate-200 truncate">{p.name}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 mt-1 italic">
-                  Run the downloaded agent on your shop computer to connect your Brother, HP, or Epson printer automatically.
-                </p>
-              )}
-            </div>
-
-            {/* 3 Step Setup Guide */}
-            <div className="space-y-3 mb-6">
-              {/* Step 1 */}
-              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                <div className="w-7 h-7 rounded-xl bg-[#ff2e63] text-white flex items-center justify-center text-xs font-black shrink-0">
-                  1
-                </div>
-                <div className="flex-1">
-                  <div className="font-bold text-sm text-white">Download PrintFlow Agent</div>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    Pre-configured for {shopName} with Shop ID ({shopId}) &amp; security token embedded.
-                  </div>
-                  <a
-                    href={`/api/agent/download?shopId=${encodeURIComponent(shopId)}`}
-                    download={`PrintFlow-Agent-${shopSlug}.zip`}
-                    className="inline-flex items-center gap-2 mt-2.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] hover:opacity-95 text-white font-black text-xs shadow-md transition"
+              <div className="space-y-1">
+                <h2 className="text-base font-black text-red-900 flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-red-600" />
+                  <span>Delete Account Permanently</span>
+                </h2>
+                <p className="text-xs text-red-800 leading-relaxed">
+                  This permanently deletes your shop ({shopName}), Shop ID ({shopId}), customer QR portal, agent token, and all stored history. Just want to pause orders?{" "}
+                  <button
+                    type="button"
+                    onClick={() => selectTab("settings")}
+                    className="underline font-black"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>Download PrintFlow-Agent-{shopSlug}.zip</span>
-                  </a>
-                </div>
+                    Go to Shop Settings
+                  </button>
+                  .
+                </p>
               </div>
 
-              {/* Step 2 */}
-              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                <div className="w-7 h-7 rounded-xl bg-slate-700 text-white flex items-center justify-center text-xs font-black shrink-0">
-                  2
-                </div>
-                <div className="flex-1">
-                  <div className="font-bold text-sm text-white">Extract &amp; Auto-Start</div>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    Right-click the zip &rarr; <b>Extract All</b>. Double-click <b>install-autostart.bat</b>.
-                  </div>
-                  <div className="text-[11px] text-emerald-400 font-bold mt-1">
-                    ✓ Automatically runs on Windows boot every morning in the background.
-                  </div>
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  placeholder='Type "DELETE" in capital letters'
+                  value={delConfirmText}
+                  onChange={(e) => setDelConfirmText(e.target.value)}
+                  className="bg-white border border-red-300 rounded-xl px-3 py-2 text-xs font-mono font-bold"
+                />
+                <input
+                  type="password"
+                  placeholder="Enter your password to confirm"
+                  value={delPassword}
+                  onChange={(e) => setDelPassword(e.target.value)}
+                  className="bg-white border border-red-300 rounded-xl px-3 py-2 text-xs font-bold"
+                />
               </div>
 
-              {/* Step 3 */}
-              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/5 border border-white/10">
-                <div className="w-7 h-7 rounded-xl bg-slate-700 text-white flex items-center justify-center text-xs font-black shrink-0">
-                  3
-                </div>
-                <div className="flex-1">
-                  <div className="font-bold text-sm text-white">Pairing Token (Pre-filled)</div>
-                  <div className="flex items-center gap-2 mt-1">
-                    <input
-                      readOnly
-                      value={agentToken}
-                      className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-300 w-full"
-                    />
-                    <button
-                      onClick={copyToken}
-                      className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded-lg text-xs font-bold shrink-0 transition"
-                    >
-                      {copiedToken ? "Copied!" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
+              <button
+                type="submit"
+                disabled={deletingAccount || delConfirmText.trim() !== "DELETE" || !delPassword}
+                className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-black"
+              >
+                {deletingAccount ? "Deleting Account..." : "Delete Account Permanently"}
+              </button>
+            </form>
+          </div>
+        )}
 
-            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-white/10">
-              <span>Supports Windows 7, 8, 10, 11 (32-bit &amp; 64-bit)</span>
-              <span>Lightweight (&lt; 25MB RAM)</span>
+        {/* ==================== TAB 10: HELP & SUPPORT ==================== */}
+        {activeTab === "support" && (
+          <div className="bg-white border border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+            <h2 className="text-xl font-black text-[#111114]">Help &amp; Support</h2>
+            <p className="text-xs text-slate-600">
+              Registered Email: <strong>{shopEmail || "—"}</strong> • Shop ID: <code className="font-mono font-bold text-[#ff2e63]">{shopId}</code>
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <a
+                href={`https://wa.me/919876543210?text=${encodeURIComponent(
+                  `Hi PrintFlow Support, I need help with my shop ${shopName} (Shop ID: ${shopId}).`
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition space-y-1"
+              >
+                <div className="font-black text-sm text-emerald-900">💬 Chat on WhatsApp</div>
+                <div className="text-xs text-emerald-700">Pre-fills your Shop ID for fast help</div>
+              </a>
+              <Link
+                href="/setup-guide"
+                target="_blank"
+                className="p-5 rounded-2xl bg-[#fff9ec] border border-[#ece3d2] hover:border-[#ff2e63] transition space-y-1"
+              >
+                <div className="font-black text-sm text-[#111114]">📖 Setup &amp; Razorpay Guide</div>
+                <div className="text-xs text-slate-600">Windows Agent + Razorpay KYC walkthrough</div>
+              </Link>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </main>
     </div>
   );
 }

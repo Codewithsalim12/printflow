@@ -27,6 +27,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid printers payload" }, { status: 400 });
     }
 
+    const machineName = request.headers.get("x-agent-machine") || searchParams.get("machine") || undefined;
+    const agentVersion = request.headers.get("x-agent-version") || undefined;
+    await JobStore.recordAgentHeartbeat(shop.id, machineName, agentVersion);
+
     console.log(`[Agent Sync] Received ${printers.length} detected Windows printers for shop ${shop.id}`);
 
     // Update in-memory store for this specific shop

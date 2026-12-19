@@ -45,6 +45,21 @@ export default function HomePage() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Demo Modal state (lightweight instant onboarding)
+  const [showDemoModal, setShowDemoModal] = useState(false);
+  const [demoOwnerName, setDemoOwnerName] = useState("");
+  const [demoPhone, setDemoPhone] = useState("");
+  const [demoPhoneExists, setDemoPhoneExists] = useState(false);
+  const [demoShopName, setDemoShopName] = useState("");
+  const [demoAddress, setDemoAddress] = useState("");
+  const [demoEmail, setDemoEmail] = useState("");
+  const [demoWindowsPc, setDemoWindowsPc] = useState(false);
+  const [demoTerms, setDemoTerms] = useState(false);
+  const [demoSubmitting, setDemoSubmitting] = useState(false);
+  const [demoError, setDemoError] = useState("");
+  const [demoCreds, setDemoCreds] = useState<{ shopId: string; password: string; slug: string } | null>(null);
+  const [demoCopied, setDemoCopied] = useState<string | null>(null);
+
   // Inquiry form state
   const [inqName, setInqName] = useState("");
   const [inqMobile, setInqMobile] = useState("");
@@ -87,6 +102,90 @@ export default function HomePage() {
     navigator.clipboard.writeText("PRINT50");
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const openDemoModal = () => {
+    setDemoError("");
+    setDemoPhoneExists(false);
+    setDemoCreds(null);
+    setShowDemoModal(true);
+  };
+
+  const handleDemoPhoneChange = async (raw: string) => {
+    const clean = raw.replace(/\D/g, "").slice(0, 10);
+    setDemoPhone(clean);
+    setDemoPhoneExists(false);
+    setDemoError("");
+    if (clean.length === 10 && /^[6-9]\d{9}$/.test(clean)) {
+      try {
+        const res = await fetch(`/api/auth/check-phone?phone=${clean}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.registered) {
+            setDemoPhoneExists(true);
+            setDemoError("A demo has already been taken on this number. Please register a paid plan or log in to continue.");
+          }
+        }
+      } catch {}
+    }
+  };
+
+  const handleQuickDemoSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!demoOwnerName.trim() || !demoShopName.trim() || !demoEmail.trim()) {
+      setDemoError("Please fill in your name, shop name, and email address.");
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(demoPhone)) {
+      setDemoError("Please enter a valid 10-digit Indian mobile/WhatsApp number.");
+      return;
+    }
+    if (demoPhoneExists) {
+      setDemoError("A demo has already been taken on this number. Please register a paid plan or log in to continue.");
+      return;
+    }
+    if (!demoWindowsPc || !demoTerms) {
+      setDemoError("Please confirm the Windows PC requirement and accept Terms & Privacy Policy.");
+      return;
+    }
+
+    const generatedPassword = `${demoPhone.slice(0, 4)}${Math.floor(1000 + Math.random() * 9000)}`;
+    setDemoSubmitting(true);
+    setDemoError("");
+    try {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopName: demoShopName.trim(),
+          ownerName: demoOwnerName.trim(),
+          phone: demoPhone,
+          email: demoEmail.trim(),
+          address: demoAddress.trim() || "Main Market",
+          city: demoAddress.trim(),
+          password: generatedPassword,
+          plan: "FREE_TRIAL",
+          initialBwRate: 2,
+          initialColorRate: 10,
+          acceptedTerms: true,
+          windowsPcConfirmed: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setDemoError(data.error || "Could not start free demo.");
+        return;
+      }
+      setDemoCreds({
+        shopId: data.shop.id,
+        password: generatedPassword,
+        slug: data.shop.slug,
+      });
+    } catch {
+      setDemoError("Network error. Please try again.");
+    } finally {
+      setDemoSubmitting(false);
+    }
   };
 
   const openInquiryModal = () => {
@@ -380,12 +479,13 @@ export default function HomePage() {
                   <span>💰 See Setup Price ↓</span>
                 </a>
 
-                <Link
-                  href="/signup?plan=FREE_TRIAL"
+                <button
+                  type="button"
+                  onClick={openDemoModal}
                   className="px-6 py-3.5 rounded-full bg-white border-2 border-[#ff1a60] text-[#ff1a60] font-extrabold text-sm sm:text-base shadow-sm hover:bg-[#fff5f8] hover:-translate-y-0.5 transition flex items-center gap-2"
                 >
                   <span>🎯 Register Demo</span>
-                </Link>
+                </button>
 
                 <Link
                   href="/print/sharma-cyber-cafe"
@@ -1009,12 +1109,13 @@ export default function HomePage() {
             Free demo ke saath shuru karo — apne hi printer par 2 din free test karo, phir decide karo.
           </p>
           <div className="pt-3 flex justify-center gap-3 flex-wrap">
-            <Link
-              href="/signup?plan=FREE_TRIAL"
+            <button
+              type="button"
+              onClick={openDemoModal}
               className="px-8 py-3.5 rounded-full bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-extrabold text-sm shadow-xl shadow-[#ff2e63]/30 hover:opacity-95 transition"
             >
               Start Free Demo
-            </Link>
+            </button>
             <button
               onClick={openInquiryModal}
               className="px-6 py-3.5 rounded-full bg-white border border-[#111114] text-[#111114] font-bold text-sm hover:bg-[#111114] hover:text-white transition"
@@ -1115,6 +1216,212 @@ export default function HomePage() {
                 I Agree ✓
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* LIGHTWEIGHT 2-DAY FREE DEMO MODAL */}
+      {showDemoModal && (
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 text-left shadow-2xl relative border border-[#ece3d2] max-h-[92vh] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => setShowDemoModal(false)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 text-sm font-bold"
+            >
+              ✕
+            </button>
+
+            <div className="text-center space-y-1.5 mb-4">
+              <h3 className="text-xl font-black text-[#111114]">🎯 2-Day Free Demo</h3>
+              <p className="text-xs text-slate-500">
+                Fill in the details — your Shop ID and password appear right here, instantly.
+              </p>
+              <div className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
+                🔒 Secure form • No payment • No card
+              </div>
+            </div>
+
+            {demoCreds ? (
+              <div className="space-y-3">
+                <div className="p-3 rounded-2xl bg-[#f5f3ff] border border-[#ddd6fe] flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-black uppercase text-indigo-700">SHOP ID</div>
+                    <div className="font-mono font-black text-base text-[#111114]">{demoCreds.shopId}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(demoCreds.shopId);
+                      setDemoCopied("id");
+                      setTimeout(() => setDemoCopied(null), 1500);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center gap-1"
+                  >
+                    {demoCopied === "id" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{demoCopied === "id" ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-black uppercase text-slate-500">PASSWORD</div>
+                    <div className="font-mono font-black text-base text-[#111114]">{demoCreds.password}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(demoCreds.password);
+                      setDemoCopied("pass");
+                      setTimeout(() => setDemoCopied(null), 1500);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-black flex items-center gap-1"
+                  >
+                    {demoCopied === "pass" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{demoCopied === "pass" ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(`SHOP ID: ${demoCreds.shopId}\nPASSWORD: ${demoCreds.password}`);
+                    setDemoCopied("both");
+                    setTimeout(() => setDemoCopied(null), 1800);
+                  }}
+                  className="w-full py-2.5 rounded-xl border-2 border-dashed border-indigo-300 text-indigo-700 font-black text-xs flex items-center justify-center gap-1.5 hover:bg-indigo-50"
+                >
+                  {demoCopied === "both" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{demoCopied === "both" ? "Copied Both!" : "Copy both"}</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <Link
+                    href="/dashboard"
+                    className="py-3 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs text-center shadow"
+                  >
+                    Open Dashboard →
+                  </Link>
+                  <Link
+                    href={`/print/${demoCreds.slug}`}
+                    target="_blank"
+                    className="py-3 rounded-xl bg-[#111114] text-white font-black text-xs text-center"
+                  >
+                    Test QR Scan ↗
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleQuickDemoSubmit} className="space-y-3">
+                {demoError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold text-center">
+                    {demoError}
+                    {demoPhoneExists && (
+                      <div className="mt-1.5 flex justify-center gap-3">
+                        <Link href="/signup?plan=BASIC" className="underline font-black">Register Paid Plan</Link>
+                        <Link href="/login" className="underline font-black">Log In</Link>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  required
+                  placeholder="Your name"
+                  value={demoOwnerName}
+                  onChange={(e) => setDemoOwnerName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#fffdf8] border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
+                />
+
+                <div>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    placeholder="WhatsApp number (10 digits)"
+                    value={demoPhone}
+                    onChange={(e) => void handleDemoPhoneChange(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#fffdf8] border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
+                  />
+                  {/^[6-9]\d{9}$/.test(demoPhone) && !demoPhoneExists && (
+                    <div className="text-[11px] font-bold text-emerald-700 mt-1">
+                      ✅ Number looks good — we will send your Shop ID here too
+                    </div>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  required
+                  placeholder="Shop name"
+                  value={demoShopName}
+                  onChange={(e) => setDemoShopName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#fffdf8] border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
+                />
+
+                <input
+                  type="text"
+                  placeholder="Shop address / city"
+                  value={demoAddress}
+                  onChange={(e) => setDemoAddress(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#fffdf8] border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
+                />
+
+                <input
+                  type="email"
+                  required
+                  placeholder="Email address"
+                  value={demoEmail}
+                  onChange={(e) => setDemoEmail(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#fffdf8] border border-slate-300 rounded-xl focus:border-[#ff2e63] focus:outline-none"
+                />
+
+                <div className="px-3.5 py-2.5 text-xs font-bold bg-slate-100 border border-slate-200 rounded-xl text-slate-600">
+                  🖨️ Default Printer (Auto-selected)
+                </div>
+
+                <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={demoWindowsPc}
+                    onChange={(e) => setDemoWindowsPc(e.target.checked)}
+                    className="mt-0.5 accent-[#ff2e63]"
+                  />
+                  <span>I have a Windows PC/laptop to run the PrintFlow Agent.</span>
+                </label>
+
+                <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={demoTerms}
+                    onChange={(e) => setDemoTerms(e.target.checked)}
+                    className="mt-0.5 accent-[#ff2e63]"
+                  />
+                  <span>
+                    I agree to{" "}
+                    <Link href="/terms" className="text-[#ff2e63] font-bold underline">Terms</Link>{" "}
+                    &amp;{" "}
+                    <Link href="/privacy" className="text-[#ff2e63] font-bold underline">Privacy Policy</Link>.
+                  </span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={demoSubmitting || demoPhoneExists}
+                  className="w-full py-3 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg disabled:opacity-50"
+                >
+                  {demoSubmitting ? "Creating Demo Shop..." : "Start the Demo — Free ›"}
+                </button>
+                <div className="text-center text-[11px] text-slate-500">
+                  Want a paid plan right away?{" "}
+                  <Link href="/signup" className="text-[#ff2e63] font-bold underline">
+                    Full Registration →
+                  </Link>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

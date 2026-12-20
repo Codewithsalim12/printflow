@@ -12,22 +12,51 @@ export interface StoredFile {
   url: string;
 }
 
-interface R2Config {
-  accountId: string;
+interface S3Config {
+  host: string;
+  region: string;
   accessKeyId: string;
   secretAccessKey: string;
   bucketName: string;
   publicUrl?: string;
 }
 
-function getR2Config(): R2Config | null {
-  const accountId = process.env.R2_ACCOUNT_ID || "";
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID || "";
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY || "";
-  const bucketName = process.env.R2_BUCKET_NAME || "printflow-temp-files";
-  const publicUrl = process.env.R2_PUBLIC_URL || "";
-  if (!accountId || !accessKeyId || !secretAccessKey) return null;
-  return { accountId, accessKeyId, secretAccessKey, bucketName, publicUrl };
+function getS3Config(provider: string): S3Config | null {
+  if (provider === "r2") {
+    const accountId = (process.env.R2_ACCOUNT_ID || "").trim();
+    const accessKeyId = (process.env.R2_ACCESS_KEY_ID || "").trim();
+    const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || "").trim();
+    const bucketName = (process.env.R2_BUCKET_NAME || "printflow-temp-files").trim();
+    const publicUrl = (process.env.R2_PUBLIC_URL || "").trim();
+    if (!accountId || !accessKeyId || !secretAccessKey) return null;
+    return {
+      host: `${accountId}.r2.cloudflarestorage.com`,
+      region: "auto",
+      accessKeyId,
+      secretAccessKey,
+      bucketName,
+      publicUrl,
+    };
+  }
+
+  if (provider === "b2" || provider === "s3") {
+    const rawEndpoint = (process.env.S3_ENDPOINT || "").trim();
+    const host = rawEndpoint.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const accessKeyId = (process.env.S3_ACCESS_KEY_ID || "").trim();
+    const secretAccessKey = (process.env.S3_SECRET_ACCESS_KEY || "").trim();
+    const bucketName = (process.env.S3_BUCKET_NAME || "printflow-temp-files").trim();
+    const publicUrl = (process.env.S3_PUBLIC_URL || "").trim();
+    const inferredRegion = host.match(/^s3\.([^.]+)\.backblazeb2\.com$/i)?.[1] || "us-east-1";
+    const region = (process.env.S3_REGION || inferredRegion).trim();
+    if (!host || !accessKeyId || !secretAccessKey || !bucketName) return null;
+    return { host, region, accessKeyId, secretAccessKey, bucketName, publicUrl };
+  }
+
+  return null;
+}
+
+function isObjectStorageProvider(provider: string): boolean {
+  return provider === "r2" || provider === "b2" || provider === "s3";
 }
 
 function hmacSha256(key: string | Buffer, data: string): Buffer {
@@ -38,21 +67,21 @@ function sha256Hex(data: Buffer | string): string {
   return crypto.createHash("sha256").update(data).digest("hex");
 }
 
-function signR2Request(
-  cfg: R2Config,
+function signS3Request(
+  cfg: S3Config,
   method: "PUT" | "GET" | "DELETE",
   key: string,
   payloadHash: string,
   contentType?: string
 ): { endpoint: string; headers: Record<string, string> } {
-  const host = `${cfg.accountId}.r2.cloudflarestorage.com`;
+  const host = cfg.host;
   const strictEncode = (s: string) =>
     encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   const canonicalUri = `/${cfg.bucketName}/${strictEncode(key).replace(/%2F/g, "/")}`;
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
-  const region = "auto";
+  const region = cfg.region;
   const service = "s3";
 
   const headersToSign: Record<string, string> = {
@@ -124,15 +153,19 @@ export class StorageService {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
     const provider = process.env.STORAGE_PROVIDER || "local";
 
-    if (provider === "r2") {
-      const r2 = getR2Config();
-      if (!r2) {
-        throw new Error("Cloudflare R2 credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) are missing.");
+    if (isObjectStorageProvider(provider)) {
+      const s3 = getS3Config(provider);
+      if (!s3) {
+        throw new Error(
+          provider === "r2"
+            ? "Cloudflare R2 credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) are missing."
+            : "S3/Backblaze B2 credentials (S3_ENDPOINT, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET_NAME) are missing."
+        );
       }
 
       const contentType = mimeType || "application/octet-stream";
-      const { endpoint, headers } = signR2Request(
-        r2,
+      const { endpoint, headers } = signS3Request(
+        s3,
         "PUT",
         key,
         sha256Hex(fileBuffer),
@@ -147,11 +180,11 @@ export class StorageService {
 
       if (!res.ok) {
         const text = await res.text().catch(() => res.statusText);
-        throw new Error(`Cloudflare R2 upload failed (${res.status}): ${text}`);
+        throw new Error(`Object storage (${provider}) upload failed (${res.status}): ${text}`);
       }
 
-      const url = r2.publicUrl
-        ? `${r2.publicUrl.replace(/\/$/, "")}/${key}`
+      const url = s3.publicUrl
+        ? `${s3.publicUrl.replace(/\/$/, "")}/${key}`
         : `${appUrl}/api/files/${key}`;
 
       return {
@@ -183,10 +216,10 @@ export class StorageService {
   static async getFile(key: string): Promise<{ buffer: Buffer; filePath: string } | null> {
     const provider = process.env.STORAGE_PROVIDER || "local";
 
-    if (provider === "r2") {
-      const r2 = getR2Config();
-      if (!r2) return null;
-      const { endpoint, headers } = signR2Request(r2, "GET", key, sha256Hex(""));
+    if (isObjectStorageProvider(provider)) {
+      const s3 = getS3Config(provider);
+      if (!s3) return null;
+      const { endpoint, headers } = signS3Request(s3, "GET", key, sha256Hex(""));
       const res = await fetch(endpoint, { method: "GET", headers });
       if (!res.ok) return null;
       const arr = await res.arrayBuffer();
@@ -207,15 +240,15 @@ export class StorageService {
   static async deleteFile(key: string): Promise<boolean> {
     const provider = process.env.STORAGE_PROVIDER || "local";
 
-    if (provider === "r2") {
-      const r2 = getR2Config();
-      if (!r2) return false;
+    if (isObjectStorageProvider(provider)) {
+      const s3 = getS3Config(provider);
+      if (!s3) return false;
       try {
-        const { endpoint, headers } = signR2Request(r2, "DELETE", key, sha256Hex(""));
+        const { endpoint, headers } = signS3Request(s3, "DELETE", key, sha256Hex(""));
         const res = await fetch(endpoint, { method: "DELETE", headers });
         return res.ok || res.status === 204;
       } catch (err) {
-        console.error(`[Storage R2] Failed to delete temporary file ${key}:`, err);
+        console.error(`[Storage ${provider}] Failed to delete temporary file ${key}:`, err);
         return false;
       }
     }

@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { JobStore } from "@/lib/store";
 import {
+  getNotificationCapabilities,
+  notifyPasswordResetOtp,
+} from "@/lib/notifications";
+import {
   checkLoginRateLimit,
   recordLoginFailure,
   clearLoginFailures,
@@ -81,10 +85,19 @@ export async function POST(request: NextRequest) {
 
     console.log(`[PrintFlow Password Reset] Account: ${otpRes.email} | OTP: ${otpRes.otpCode}`);
 
+    if (otpRes.email) {
+      await notifyPasswordResetOtp({
+        email: otpRes.email,
+        otpCode: otpRes.otpCode,
+      });
+    }
+
+    const { emailConfigured } = getNotificationCapabilities();
+
     return NextResponse.json({
       success: true,
       message: "6-digit password reset OTP generated (valid for 15 minutes).",
-      ...(process.env.NODE_ENV !== "production" && !process.env.RESEND_API_KEY
+      ...(process.env.NODE_ENV !== "production" && !emailConfigured
         ? { devOtp: otpRes.otpCode }
         : {}),
     });

@@ -1,13 +1,13 @@
 /**
- * Centralized Email (Resend) & WhatsApp (Meta Cloud API) notification service.
+ * Centralized Email (Brevo / Resend) & WhatsApp (Meta Cloud API) notification service.
  * Gracefully degrades to structured server logs in local/dev environments when
- * RESEND_API_KEY or WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set.
+ * BREVO_API_KEY / RESEND_API_KEY or WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set.
  */
 
 export interface NotificationResult {
   delivered: boolean;
   channel: "email" | "whatsapp";
-  provider: "resend" | "whatsapp_cloud" | "dev_log";
+  provider: "brevo" | "resend" | "whatsapp_cloud" | "dev_log";
   error?: string;
 }
 
@@ -37,11 +37,24 @@ export function normalizeIndianPhone(rawPhone: string): string | null {
 
 export function getNotificationCapabilities() {
   return {
-    emailConfigured: Boolean(process.env.RESEND_API_KEY),
+    emailConfigured: Boolean(
+      process.env.BREVO_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim()
+    ),
     whatsappConfigured: Boolean(
-      process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
+      process.env.WHATSAPP_TOKEN?.trim() && process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
     ),
   };
+}
+
+function parseEmailSender(rawFrom: string): { name?: string; email: string } {
+  const match = rawFrom.match(/^(.+?)\s*<([^<>]+)>$/);
+  if (match) {
+    return {
+      name: match[1].replace(/^["']|["']$/g, "").trim() || undefined,
+      email: match[2].trim(),
+    };
+  }
+  return { email: rawFrom.trim() };
 }
 
 export async function sendEmailNotification(params: {
@@ -55,10 +68,53 @@ export async function sendEmailNotification(params: {
     return { delivered: false, channel: "email", provider: "dev_log", error: "Invalid email" };
   }
 
-  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  const resendKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.EMAIL_FROM?.trim() || "PrintFlow <onboarding@resend.dev>";
 
-  if (!apiKey) {
+  if (brevoKey) {
+    const sender = parseEmailSender(from);
+    try {
+      const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "api-key": brevoKey,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          sender: sender.name ? { name: sender.name, email: sender.email } : { email: sender.email },
+          to: [{ email: to }],
+          subject: params.subject,
+          htmlContent: params.html,
+          ...(params.text ? { textContent: params.text } : {}),
+        }),
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        console.error("[Email Notification Error (Brevo)]", res.status, errBody);
+        return {
+          delivered: false,
+          channel: "email",
+          provider: "brevo",
+          error: `HTTP ${res.status}`,
+        };
+      }
+
+      return { delivered: true, channel: "email", provider: "brevo" };
+    } catch (err) {
+      console.error("[Email Notification Exception (Brevo)]", err);
+      return {
+        delivered: false,
+        channel: "email",
+        provider: "brevo",
+        error: err instanceof Error ? err.message : "Network error",
+      };
+    }
+  }
+
+  if (!resendKey) {
     console.log(`[Email Notification (Dev Log)] To: ${to} | Subject: ${params.subject}`);
     return { delivered: true, channel: "email", provider: "dev_log" };
   }
@@ -67,7 +123,7 @@ export async function sendEmailNotification(params: {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${resendKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -81,7 +137,7 @@ export async function sendEmailNotification(params: {
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      console.error("[Email Notification Error]", res.status, errBody);
+      console.error("[Email Notification Error (Resend)]", res.status, errBody);
       return {
         delivered: false,
         channel: "email",
@@ -92,7 +148,7 @@ export async function sendEmailNotification(params: {
 
     return { delivered: true, channel: "email", provider: "resend" };
   } catch (err) {
-    console.error("[Email Notification Exception]", err);
+    console.error("[Email Notification Exception (Resend)]", err);
     return {
       delivered: false,
       channel: "email",
@@ -258,6 +314,35 @@ export async function notifyPlanInvoice(params: {
     subject,
     html,
     text: `PrintFlow Plan Activated for ${params.shopName} (${params.shopId}). Plan: ${params.planName}, Paid: INR ${params.amount.toFixed(2)}, Payment ID: ${params.paymentId}`,
+  });
+}
+
+export async function notifyPasswordResetOtp(params: {
+  email: string;
+  otpCode: string;
+}) {
+  const safeOtp = escapeHtml(params.otpCode);
+  const subject = `PrintFlow Password Reset Code: ${params.otpCode}`;
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #ece3d2;border-radius:16px;background:#fffdf8;">
+      <h2 style="color:#ff2e63;margin:0 0 8px;">Password Reset OTP</h2>
+      <p style="color:#334155;font-size:14px;line-height:1.6;">
+        Use the 6-digit code below to reset your PrintFlow shopkeeper password. This code expires in <strong>15 minutes</strong>.
+      </p>
+      <div style="background:#fff9ec;border:1px solid #f0e2ba;border-radius:12px;padding:18px;margin:16px 0;text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#0f172a;">
+        <code>${safeOtp}</code>
+      </div>
+      <p style="color:#64748b;font-size:12px;">
+        If you did not request a password reset, you can safely ignore this email.
+      </p>
+    </div>
+  `;
+
+  return sendEmailNotification({
+    to: params.email,
+    subject,
+    html,
+    text: `Your PrintFlow password reset OTP is ${params.otpCode} (valid for 15 minutes).`,
   });
 }
 

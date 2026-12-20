@@ -38,7 +38,11 @@ export async function POST(
     const updatedJobs = [];
     for (const targetId of targetIds) {
       const current = await JobStore.getJob(targetId);
-      if (current && current.printStatus === "AWAITING_PAYMENT") {
+      if (
+        current &&
+        current.shopId === existingJob.shopId &&
+        current.printStatus === "AWAITING_PAYMENT"
+      ) {
         const updated = await JobStore.updateJobStatus(targetId, "QUEUED", "PAID");
         if (updated) updatedJobs.push(updated);
       }

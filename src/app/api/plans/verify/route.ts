@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Shop not found" }, { status: 404 });
     }
 
-    void notifyPlanInvoice({
+    await notifyPlanInvoice({
       email: updatedShop.email || session.email,
       ownerName: updatedShop.ownerName || session.name,
       shopName: updatedShop.name,
@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
       amount: calc.finalAmount,
       paymentId: razorpay_payment_id,
       couponCode: calc.couponApplied || undefined,
-    });
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,

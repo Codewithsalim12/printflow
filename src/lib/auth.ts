@@ -6,7 +6,12 @@ export const SESSION_COOKIE_NAME = "printflow_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 function getAuthSecret(): string {
-  return process.env.NEXTAUTH_SECRET || "printflow_dev_secret_key_change_me_in_production";
+  const secret = process.env.NEXTAUTH_SECRET?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("NEXTAUTH_SECRET environment variable is required in production.");
+  }
+  return "printflow_dev_secret_key_change_me_in_production";
 }
 
 export interface SessionPayload {

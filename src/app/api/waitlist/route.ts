@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    void sendEmailNotification({
+    await sendEmailNotification({
       to: rawEmail,
       subject: "You're on the PrintFlow Waitlist!",
       html: `
@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
         </div>
       `,
       text: "Thanks for joining the PrintFlow waitlist! We'll notify you as soon as public onboarding opens.",
-    });
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,

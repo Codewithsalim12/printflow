@@ -127,7 +127,7 @@ export async function POST(request: NextRequest) {
       consentVersion: "2026-v1",
     });
 
-    void notifyShopWelcome({
+    await notifyShopWelcome({
       email: user.email,
       ownerName: user.name,
       shopName: shop.name,
@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
       counterCode: shop.counterCode,
       plan: shop.plan || plan || "FREE_TRIAL",
       requiresPayment,
-    });
+    }).catch(() => {});
 
     const response = NextResponse.json({
       success: true,

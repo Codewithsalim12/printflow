@@ -139,8 +139,20 @@ export class StorageService {
     }
   }
 
+  private static resolveLocalPath(key: string): string | null {
+    if (!key || key.includes("..") || key.includes("/") || key.includes("\\")) {
+      return null;
+    }
+    const root = path.resolve(UPLOAD_DIR);
+    const resolved = path.resolve(root, key);
+    if (!resolved.startsWith(root + path.sep)) {
+      return null;
+    }
+    return resolved;
+  }
+
   /**
-   * Save an uploaded file buffer to storage (local dev or Cloudflare R2)
+   * Save an uploaded file buffer to storage (local dev or Cloudflare R2 / Backblaze B2)
    */
   static async saveFile(
     fileBuffer: Buffer,
@@ -226,8 +238,8 @@ export class StorageService {
       return { buffer: Buffer.from(arr), filePath: endpoint };
     }
 
-    const filePath = path.join(UPLOAD_DIR, key);
-    if (!fs.existsSync(filePath)) {
+    const filePath = this.resolveLocalPath(key);
+    if (!filePath || !fs.existsSync(filePath)) {
       return null;
     }
     const buffer = await fs.promises.readFile(filePath);
@@ -253,7 +265,8 @@ export class StorageService {
       }
     }
 
-    const filePath = path.join(UPLOAD_DIR, key);
+    const filePath = this.resolveLocalPath(key);
+    if (!filePath) return false;
     try {
       if (fs.existsSync(filePath)) {
         await fs.promises.unlink(filePath);

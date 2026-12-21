@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { JobStore } from "@/lib/store";
+import { getAuthorizedCustomerJobIds, getSessionFromRequest } from "@/lib/auth";
 
 export async function POST(
   request: NextRequest,
@@ -7,6 +8,8 @@ export async function POST(
 ) {
   try {
     const { id } = await params;
+    const session = getSessionFromRequest(request);
+    const authorizedCustomerIds = getAuthorizedCustomerJobIds(request);
     const body = await request.json().catch(() => ({}));
     const requestedIds: string[] =
       Array.isArray(body.jobIds) && body.jobIds.length > 0
@@ -15,6 +18,16 @@ export async function POST(
 
     const results = [];
     for (const targetId of requestedIds) {
+      const existing = await JobStore.getJob(targetId);
+      if (!existing) {
+        results.push({ id: targetId, ok: false, error: "Job not found" });
+        continue;
+      }
+      const allowed =
+        (session && session.shopId === existing.shopId) || authorizedCustomerIds.has(targetId);
+      if (!allowed) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
       const res = await JobStore.cancelJob(targetId, "Cancelled by customer");
       results.push({ id: targetId, ...res });
     }

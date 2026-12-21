@@ -1,4 +1,6 @@
 // Store abstraction: uses In-Memory Mock Store for development or Prisma when database is active
+import crypto from "crypto";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   hashPassword,
@@ -6,6 +8,8 @@ import {
   encryptSecret,
   decryptSecret,
   maskSecret,
+  hashOtpCode,
+  signFileDownloadToken,
 } from "@/lib/auth";
 import { StorageService } from "@/lib/storage";
 import { calculatePlanCheckoutAmount, PLAN_META } from "@/lib/plans";
@@ -287,8 +291,8 @@ function mapDbShop(dbShop: {
     paperSize: string;
     isColor: boolean;
     isDuplex: boolean;
-    perPagePrice: number;
-    minimumOrder: number;
+    perPagePrice: number | Prisma.Decimal;
+    minimumOrder: number | Prisma.Decimal;
   }[];
 }): DemoShopData {
   const bwPrinter = dbShop.printers.find((p) => p.isDefaultBw)?.name || "";
@@ -346,8 +350,8 @@ function mapDbShop(dbShop: {
       paperSize: r.paperSize,
       isColor: r.isColor,
       isDuplex: r.isDuplex,
-      perPagePrice: r.perPagePrice,
-      minimumOrder: r.minimumOrder,
+      perPagePrice: Number(r.perPagePrice),
+      minimumOrder: Number(r.minimumOrder),
     })),
   };
 }
@@ -519,11 +523,11 @@ export class JobStore {
       }
     }
 
-    const randomNum = Math.floor(1000 + Math.random() * 9000);
+    const randomNum = crypto.randomInt(1000, 10000);
     const shopId = `PF-${slug.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)}-${randomNum}`;
-    const apiToken = `agent_${slug.replace(/-/g, "_")}_${Math.random().toString(36).substring(2, 10)}`;
+    const apiToken = `agent_${slug.replace(/-/g, "_")}_${crypto.randomBytes(12).toString("hex")}`;
     const counterCode = String(randomNum);
-    const userId = `user_${Math.random().toString(36).substring(2, 10)}`;
+    const userId = `user_${crypto.randomBytes(8).toString("hex")}`;
     const passwordHash = hashPassword(input.password);
 
     const calc = calculatePlanCheckoutAmount(input.plan || "FREE_TRIAL", input.couponCode);
@@ -853,7 +857,7 @@ export class JobStore {
   }
 
   static async createJob(jobData: Omit<InMemoryJob, "id" | "createdAt">): Promise<InMemoryJob> {
-    const id = `job_${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
+    const id = `job_${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
     const newJob: InMemoryJob = {
       ...jobData,
       id,
@@ -864,6 +868,7 @@ export class JobStore {
 
     if (!shouldUseMockDb()) {
       try {
+        const encryptedPdfPassword = jobData.pdfPassword ? encryptSecret(jobData.pdfPassword) : null;
         await prisma.printJob.create({
           data: {
             id,
@@ -886,7 +891,7 @@ export class JobStore {
             customerPhone: jobData.customerPhone,
             customerName: jobData.customerName,
             isEncrypted: Boolean(jobData.pdfPassword),
-            pdfPassword: jobData.pdfPassword || null,
+            pdfPassword: encryptedPdfPassword,
           },
         });
       } catch {
@@ -911,7 +916,7 @@ export class JobStore {
     paperSize: string;
     isColor: boolean;
     isDuplex: boolean;
-    totalAmount: number;
+    totalAmount: number | Prisma.Decimal;
     paymentMethod: string;
     paymentStatus: string;
     printStatus: string;
@@ -936,13 +941,13 @@ export class JobStore {
       paperSize: dbJob.paperSize,
       isColor: dbJob.isColor,
       isDuplex: dbJob.isDuplex,
-      totalAmount: dbJob.totalAmount,
+      totalAmount: Number(dbJob.totalAmount),
       paymentMethod: dbJob.paymentMethod,
       paymentStatus: dbJob.paymentStatus,
       printStatus: dbJob.printStatus,
       customerPhone: dbJob.customerPhone || undefined,
       customerName: dbJob.customerName || undefined,
-      pdfPassword: dbJob.pdfPassword || undefined,
+      pdfPassword: dbJob.pdfPassword ? decryptSecret(dbJob.pdfPassword) || dbJob.pdfPassword : undefined,
       failureReason: dbJob.failureReason || undefined,
       fileDeletedAt: dbJob.fileDeletedAt ? dbJob.fileDeletedAt.toISOString() : undefined,
       createdAt: dbJob.createdAt.toISOString(),
@@ -1138,6 +1143,22 @@ export class JobStore {
     return job || null;
   }
 
+  static async getShopIdByFileKey(fileKey: string): Promise<string | null> {
+    if (!shouldUseMockDb()) {
+      try {
+        const row = await prisma.printJob.findFirst({
+          where: { fileKey },
+          select: { shopId: true },
+        });
+        if (row?.shopId) return row.shopId;
+      } catch {}
+    }
+    for (const j of memoryJobs.values()) {
+      if (j.fileKey === fileKey) return j.shopId;
+    }
+    return null;
+  }
+
   static async getAllJobsForShop(shopId: string): Promise<InMemoryJob[]> {
     await this.cleanupExpiredJobs();
 
@@ -1158,7 +1179,16 @@ export class JobStore {
 
   static async getPendingAgentJobs(shopId: string): Promise<InMemoryJob[]> {
     const all = await this.getAllJobsForShop(shopId);
-    return all.filter((j) => j.printStatus === "QUEUED");
+    return all
+      .filter((j) => j.printStatus === "QUEUED")
+      .map((j) => {
+        if (!j.fileKey || !j.fileUrl.includes("/api/files/")) return j;
+        const sep = j.fileUrl.includes("?") ? "&" : "?";
+        return {
+          ...j,
+          fileUrl: `${j.fileUrl}${sep}dl=${encodeURIComponent(signFileDownloadToken(j.fileKey))}`,
+        };
+      });
   }
 
   static updateSyncedPrinters(
@@ -1491,13 +1521,14 @@ export class JobStore {
       return { ok: false };
     }
 
-    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const otpHash = hashOtpCode(targetEmail, otpCode);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
     memoryResetTokens.set(targetEmail.toLowerCase(), {
       userId: targetUserId,
       email: targetEmail.toLowerCase(),
-      otpCode,
+      otpCode: otpHash,
       expiresAt: expiresAt.getTime(),
     });
 
@@ -1511,7 +1542,7 @@ export class JobStore {
           data: {
             userId: targetUserId,
             email: targetEmail.toLowerCase(),
-            otpCode,
+            otpCode: otpHash,
             expiresAt,
           },
         });
@@ -1541,10 +1572,11 @@ export class JobStore {
           resolvedEmail = shopMatch.users[0].email.toLowerCase();
         }
 
+        const expectedHash = hashOtpCode(resolvedEmail, cleanOtp);
         const tokenRow = await prisma.passwordResetToken.findFirst({
           where: {
             email: resolvedEmail,
-            otpCode: cleanOtp,
+            otpCode: expectedHash,
             usedAt: null,
             expiresAt: { gt: new Date() },
           },
@@ -1553,14 +1585,21 @@ export class JobStore {
 
         if (tokenRow) {
           const nextHash = hashPassword(newPassword);
-          await prisma.user.update({
-            where: { id: tokenRow.userId },
-            data: { passwordHash: nextHash },
+          const consumed = await prisma.$transaction(async (tx) => {
+            const updated = await tx.passwordResetToken.updateMany({
+              where: { id: tokenRow.id, usedAt: null, expiresAt: { gt: new Date() } },
+              data: { usedAt: new Date() },
+            });
+            if (updated.count !== 1) return false;
+            await tx.user.update({
+              where: { id: tokenRow.userId },
+              data: { passwordHash: nextHash },
+            });
+            return true;
           });
-          await prisma.passwordResetToken.update({
-            where: { id: tokenRow.id },
-            data: { usedAt: new Date() },
-          });
+          if (!consumed) {
+            return { ok: false, error: "Invalid or expired reset OTP code." };
+          }
           const memUser = memoryUsers.get(resolvedEmail);
           if (memUser) {
             memUser.passwordHash = nextHash;
@@ -1579,10 +1618,11 @@ export class JobStore {
     }
 
     const memToken = memoryResetTokens.get(resolvedEmail);
+    const expectedMemHash = hashOtpCode(resolvedEmail, cleanOtp);
     if (
       !memToken ||
       memToken.usedAt ||
-      memToken.otpCode !== cleanOtp ||
+      memToken.otpCode !== expectedMemHash ||
       Date.now() > memToken.expiresAt
     ) {
       return { ok: false, error: "Invalid or expired reset OTP code." };
@@ -1708,7 +1748,7 @@ export class JobStore {
     const shop = await this.getShop(slug);
     if (!shop) return null;
 
-    const nextToken = `agent_${shop.slug.replace(/-/g, "_")}_${Math.random().toString(36).substring(2, 10)}`;
+    const nextToken = `agent_${shop.slug.replace(/-/g, "_")}_${crypto.randomBytes(12).toString("hex")}`;
     shop.apiToken = nextToken;
     shop.agentLastSeenAt = undefined;
     shop.agentMachineName = undefined;
@@ -1789,7 +1829,10 @@ export class JobStore {
               apiToken: undefined,
             },
             users: dbShop.users,
-            subscriptions: dbShop.subscriptions,
+            subscriptions: dbShop.subscriptions.map((s) => ({
+            ...s,
+            amount: Number(s.amount),
+          })),
             printJobs: dbShop.printJobs,
           };
         }

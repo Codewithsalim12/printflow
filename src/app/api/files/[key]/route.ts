@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { StorageService } from "@/lib/storage";
+import { getSessionFromRequest, verifyFileDownloadToken } from "@/lib/auth";
+import { JobStore } from "@/lib/store";
 
 const SAFE_FILE_KEY_REGEX = /^[a-z0-9-]+(?:\.[a-z0-9]+)?$/i;
 
@@ -11,6 +13,23 @@ export async function GET(
     const { key } = await params;
     if (!SAFE_FILE_KEY_REGEX.test(key) || key.includes("..")) {
       return NextResponse.json({ error: "Invalid file key" }, { status: 400 });
+    }
+
+    const dlToken = request.nextUrl.searchParams.get("dl");
+    const session = getSessionFromRequest(request);
+    const agentHeaderToken =
+      request.headers.get("authorization")?.replace("Bearer ", "").trim() ||
+      request.headers.get("x-agent-token")?.trim() ||
+      "";
+    const hasValidDl = verifyFileDownloadToken(dlToken, key);
+    if (!hasValidDl) {
+      const ownerShopId = await JobStore.getShopIdByFileKey(key);
+      const agentShop = agentHeaderToken ? await JobStore.getShopByToken(agentHeaderToken) : null;
+      const sessionOwnsFile = Boolean(session && ownerShopId && session.shopId === ownerShopId);
+      const agentOwnsFile = Boolean(agentShop && ownerShopId && agentShop.id === ownerShopId);
+      if (!sessionOwnsFile && !agentOwnsFile) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
     }
 
     const file = await StorageService.getFile(key);

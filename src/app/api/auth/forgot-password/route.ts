@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    console.log(`[PrintFlow Password Reset] Account: ${otpRes.email} | OTP: ${otpRes.otpCode}`);
+    console.log(`[PrintFlow Password Reset] OTP issued for account: ${otpRes.email}`);
 
     if (otpRes.email) {
       await notifyPasswordResetOtp({

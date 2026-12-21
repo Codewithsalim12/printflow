@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { PDFDocument } from "pdf-lib";
 import { StorageService } from "@/lib/storage";
 import { JobStore, isShopSubscriptionActive } from "@/lib/store";
-import { getSessionFromRequest } from "@/lib/auth";
+import { attachCustomerJobsCookie, getSessionFromRequest } from "@/lib/auth";
 import { calculatePrintPrice, PAPER_SIZES } from "@/lib/pricing";
 import { normalizeIndianPhone } from "@/lib/notifications";
 
@@ -228,7 +228,7 @@ export async function POST(request: NextRequest) {
 
     const totalBatchAmount = createdJobs.reduce((sum, j) => sum + j.totalAmount, 0);
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       job: createdJobs[0],
       jobs: createdJobs,
@@ -238,6 +238,12 @@ export async function POST(request: NextRequest) {
           ? "Job sent! Please show your Token Code at the counter to print."
           : "Order created! Complete UPI payment to dispatch to printer.",
     });
+    attachCustomerJobsCookie(
+      response,
+      request,
+      createdJobs.map((j) => j.id)
+    );
+    return response;
   } catch (error) {
     console.error("Error creating print job:", error);
     return NextResponse.json({ error: "Failed to create print job" }, { status: 500 });

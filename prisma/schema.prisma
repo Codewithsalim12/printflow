@@ -63,6 +63,8 @@ model User {
   consentIp         String?
   createdAt         DateTime  @default(now())
   updatedAt    DateTime @updatedAt
+
+  @@index([shopId])
 }
 
 model Printer {
@@ -83,6 +85,8 @@ model Printer {
   updatedAt      DateTime  @updatedAt
 
   printJobs PrintJob[]
+
+  @@index([shopId])
 }
 
 model PricingRule {
@@ -92,8 +96,8 @@ model PricingRule {
   paperSize    String   @default("A4") // A4, Legal, A3, 4x6
   isColor      Boolean  @default(false)
   isDuplex     Boolean  @default(false)
-  perPagePrice Float    @default(2.0) // In INR (₹)
-  minimumOrder Float    @default(2.0)
+  perPagePrice Decimal  @default(2.0) @db.Decimal(10, 2) // In INR (₹)
+  minimumOrder Decimal  @default(2.0) @db.Decimal(10, 2)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -122,7 +126,7 @@ model PrintJob {
   orientation       String    @default("PORTRAIT") // PORTRAIT, LANDSCAPE
   isEncrypted       Boolean   @default(false)
   pdfPassword       String?   // For password-locked PDFs (Aadhaar, bank statements)
-  totalAmount       Float     @default(2.0)
+  totalAmount       Decimal   @default(2.0) @db.Decimal(10, 2)
   paymentMethod     String    @default("PAY_AT_COUNTER") // UPI, CARD, PAY_AT_COUNTER
   paymentStatus     String    @default("PENDING") // PENDING, PAID, FAILED, REFUNDED
   printStatus       String    @default("UPLOADED") // UPLOADED, AWAITING_PAYMENT, QUEUED, PRINTING, PRINTED, FAILED, CANCELLED
@@ -135,6 +139,9 @@ model PrintJob {
 
   payments Payment[]
   jobLogs  JobLog[]
+
+  @@index([shopId, printStatus, createdAt])
+  @@index([printerId])
 }
 
 model Payment {
@@ -142,12 +149,14 @@ model Payment {
   jobId            String
   job              PrintJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
   gateway          String   @default("RAZORPAY") // RAZORPAY, CASHFREE, CASH_COUNTER
-  gatewayOrderId   String?
-  gatewayPaymentId String?
-  amount           Float
+  gatewayOrderId   String?  @unique
+  gatewayPaymentId String?  @unique
+  amount           Decimal  @db.Decimal(10, 2)
   status           String   @default("PENDING") // PENDING, SUCCESS, FAILED
   webhookPayload   String?
   createdAt        DateTime @default(now())
+
+  @@index([jobId])
 }
 
 model JobLog {
@@ -157,6 +166,8 @@ model JobLog {
   event     String   // UPLOADED, PAYMENT_RECEIVED, AGENT_POLLED, PRINTING, COMPLETED, FAILED
   message   String?
   createdAt DateTime @default(now())
+
+  @@index([jobId])
 }
 
 model Subscription {
@@ -167,10 +178,12 @@ model Subscription {
   startsAt          DateTime @default(now())
   expiresAt         DateTime
   status            String   @default("ACTIVE") // ACTIVE, PENDING_PAYMENT, EXPIRED, CANCELLED
-  amount            Float
+  amount            Decimal  @db.Decimal(10, 2)
   couponCode        String?
-  razorpayPaymentId String?
+  razorpayPaymentId String?  @unique
   createdAt         DateTime @default(now())
+
+  @@index([shopId, status])
 }
 
 model Lead {
@@ -193,4 +206,6 @@ model PasswordResetToken {
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime  @default(now())
+
+  @@index([email, usedAt])
 }

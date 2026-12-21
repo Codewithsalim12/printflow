@@ -198,3 +198,100 @@ export function recordLoginFailure(key: string): void {
 export function clearLoginFailures(key: string): void {
   loginAttempts.delete(key);
 }
+
+export function hashOtpCode(email: string, otpCode: string): string {
+  return crypto
+    .createHmac("sha256", getAuthSecret())
+    .update(`otp:${email.trim().toLowerCase()}:${otpCode.trim()}`)
+    .digest("hex");
+}
+
+export function signFileDownloadToken(key: string, ttlSeconds = 900): string {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const payload = `${key}|${exp}`;
+  const sig = crypto
+    .createHmac("sha256", getAuthSecret())
+    .update(`dl:${payload}`)
+    .digest("base64url");
+  return `${exp}.${sig}`;
+}
+
+export function verifyFileDownloadToken(token: string | null | undefined, key: string): boolean {
+  if (!token || !key) return false;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 2) return false;
+    const exp = Number(parts[0]);
+    if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+    const expected = crypto
+      .createHmac("sha256", getAuthSecret())
+      .update(`dl:${key}|${exp}`)
+      .digest("base64url");
+    const a = Buffer.from(parts[1]);
+    const b = Buffer.from(expected);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+export const CUSTOMER_JOBS_COOKIE_NAME = "printflow_customer_jobs";
+const CUSTOMER_JOBS_TTL_SECONDS = 60 * 60 * 24; // 24 hours
+
+function parseCustomerJobsToken(token: string | undefined | null): string[] {
+  if (!token) return [];
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 2) return [];
+    const [encoded, sig] = parts;
+    const expected = crypto
+      .createHmac("sha256", getAuthSecret())
+      .update(`cjobs:${encoded}`)
+      .digest("base64url");
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return [];
+    const decoded = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+      ids?: string[];
+      exp?: number;
+    };
+    if (!decoded.exp || decoded.exp < Math.floor(Date.now() / 1000) || !Array.isArray(decoded.ids)) {
+      return [];
+    }
+    return decoded.ids.filter((x): x is string => typeof x === "string");
+  } catch {
+    return [];
+  }
+}
+
+export function getAuthorizedCustomerJobIds(request: NextRequest): Set<string> {
+  const token = request.cookies.get(CUSTOMER_JOBS_COOKIE_NAME)?.value;
+  return new Set(parseCustomerJobsToken(token));
+}
+
+export function attachCustomerJobsCookie(
+  response: NextResponse,
+  request: NextRequest,
+  newJobIds: string[]
+): void {
+  const existing = parseCustomerJobsToken(request.cookies.get(CUSTOMER_JOBS_COOKIE_NAME)?.value);
+  const merged = Array.from(new Set([...newJobIds, ...existing])).slice(0, 30);
+  const encoded = Buffer.from(
+    JSON.stringify({
+      ids: merged,
+      exp: Math.floor(Date.now() / 1000) + CUSTOMER_JOBS_TTL_SECONDS,
+    })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getAuthSecret())
+    .update(`cjobs:${encoded}`)
+    .digest("base64url");
+
+  response.cookies.set(CUSTOMER_JOBS_COOKIE_NAME, `${encoded}.${sig}`, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: CUSTOMER_JOBS_TTL_SECONDS,
+  });
+}

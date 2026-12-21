@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -40,6 +40,7 @@ function ShopLoginContent() {
   const [resetDevHint, setResetDevHint] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState("");
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -131,6 +132,10 @@ function ShopLoginContent() {
 
   const handleConfirmReset = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (resetOtp.length !== 6) {
+      setResetError("Please enter the full 6-digit verification code.");
+      return;
+    }
     setResetBusy(true);
     setResetError("");
     try {
@@ -155,6 +160,44 @@ function ShopLoginContent() {
     } finally {
       setResetBusy(false);
     }
+  };
+
+  const handleOtpDigitChange = (index: number, rawValue: string) => {
+    const digit = rawValue.replace(/\D/g, "").slice(-1);
+    const chars = Array.from({ length: 6 }, (_, i) => resetOtp[i] || "");
+    chars[index] = digit;
+    setResetOtp(chars.join(""));
+    if (digit && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Backspace") {
+      const chars = Array.from({ length: 6 }, (_, i) => resetOtp[i] || "");
+      if (chars[index]) {
+        chars[index] = "";
+        setResetOtp(chars.join(""));
+      } else if (index > 0) {
+        chars[index - 1] = "";
+        setResetOtp(chars.join(""));
+        otpInputRefs.current[index - 1]?.focus();
+      }
+      e.preventDefault();
+    } else if (e.key === "ArrowLeft" && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === "ArrowRight" && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    setResetOtp(pasted);
+    const nextIdx = Math.min(pasted.length, 5);
+    otpInputRefs.current[nextIdx]?.focus();
   };
 
   return (
@@ -319,20 +362,37 @@ function ShopLoginContent() {
 
       {/* Forgot Password Modal */}
       {showForgotModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-[#ece3d2] space-y-4 relative">
+        <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-7 shadow-2xl border border-slate-100 space-y-5 relative">
             <button
               type="button"
               onClick={() => setShowForgotModal(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-700"
+              aria-label="Close modal"
+              className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5" />
             </button>
 
-            <h2 className="text-lg font-black text-[#111114]">Reset Shop Password</h2>
+            <div className="flex items-start gap-3.5 pr-6">
+              <div className="w-11 h-11 rounded-xl bg-red-50 text-[#eb3b3b] flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-[#111114] leading-tight">
+                  Reset shop password
+                </h2>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {resetStep === "request"
+                    ? "Enter your registered email or shop ID to receive a 6-digit verification code."
+                    : resetStep === "verify"
+                    ? "Enter the verification code and create a new password."
+                    : "Your shop password has been updated."}
+                </p>
+              </div>
+            </div>
 
             {resetError && (
-              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
                 {resetError}
               </div>
             )}
@@ -344,66 +404,113 @@ function ShopLoginContent() {
             )}
 
             {resetStep === "request" ? (
-              <form onSubmit={handleRequestOtp} className="space-y-3">
-                <p className="text-xs text-slate-500">
-                  Enter your registered Email or Shop ID to generate a 6-digit password reset OTP.
-                </p>
-                <input
-                  type="text"
-                  required
-                  value={resetIdentifier}
-                  onChange={(e) => setResetIdentifier(e.target.value)}
-                  placeholder="Email or Shop ID"
-                  className="w-full px-3 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
-                />
-                <button
-                  type="submit"
-                  disabled={resetBusy}
-                  className="w-full py-2.5 rounded-xl bg-[#ff2e63] text-white text-xs font-black"
-                >
-                  {resetBusy ? "Sending OTP..." : "Get Reset OTP"}
-                </button>
-              </form>
-            ) : resetStep === "verify" ? (
-              <form onSubmit={handleConfirmReset} className="space-y-3">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  pattern="\d{6}"
-                  required
-                  value={resetOtp}
-                  onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="Enter 6-digit OTP"
-                  className="w-full px-3 py-2 text-xs font-mono font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
-                />
-                <div className="relative">
-                  <input
-                    type={showResetPassword ? "text" : "password"}
-                    required
-                    minLength={6}
-                    value={resetNewPass}
-                    onChange={(e) => setResetNewPass(e.target.value)}
-                    placeholder="New password (min 6 chars)"
-                    className="w-full pl-3 pr-9 py-2 text-xs font-bold bg-[#fffdf8] border border-[#d1d5db] rounded-xl focus:outline-none focus:border-[#ff2e63]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowResetPassword((prev) => !prev)}
-                    aria-label={showResetPassword ? "Hide password" : "Show password"}
-                    className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700"
-                  >
-                    {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+              <form onSubmit={handleRequestOtp} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-semibold text-[#111114]">
+                    Email or shop ID
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      required
+                      value={resetIdentifier}
+                      onChange={(e) => setResetIdentifier(e.target.value)}
+                      placeholder="Enter email or shop ID"
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm font-medium bg-white border border-slate-300 rounded-xl text-[#111114] placeholder:text-slate-400 focus:outline-none focus:border-[#eb3b3b] focus:ring-2 focus:ring-[#eb3b3b]/15 transition-all"
+                    />
+                  </div>
                 </div>
                 <button
                   type="submit"
                   disabled={resetBusy}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black disabled:opacity-50"
+                  className="w-full py-3 rounded-xl bg-[#eb3b3b] hover:bg-[#dc2626] text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {resetBusy ? "Updating..." : "Reset Password"}
+                  {resetBusy ? "Sending verification code..." : "Send verification code"}
                 </button>
-                <div className="flex items-center justify-between pt-1 text-[11px] font-bold">
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotModal(false)}
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Back to sign in</span>
+                  </button>
+                </div>
+              </form>
+            ) : resetStep === "verify" ? (
+              <form onSubmit={handleConfirmReset} className="space-y-4">
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-[#111114]">
+                    Verification code
+                  </label>
+                  <div className="grid grid-cols-6 gap-2.5">
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete={idx === 0 ? "one-time-code" : "off"}
+                        maxLength={1}
+                        value={resetOtp[idx] || ""}
+                        onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        onPaste={handleOtpPaste}
+                        aria-label={`Verification code digit ${idx + 1}`}
+                        className="w-full h-12 text-center text-base font-bold text-[#111114] bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#eb3b3b] focus:ring-2 focus:ring-[#eb3b3b]/20 transition-all"
+                      />
+                    ))}
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={resetBusy}
+                      onClick={sendResetOtp}
+                      className="text-xs font-semibold text-[#dc2626] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      Resend code
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-semibold text-[#111114]">
+                    New password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showResetPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={resetNewPass}
+                      onChange={(e) => setResetNewPass(e.target.value)}
+                      placeholder="Enter new password"
+                      className="w-full pl-3.5 pr-10 py-2.5 text-sm font-medium bg-white border border-slate-300 rounded-xl text-[#111114] placeholder:text-slate-400 focus:outline-none focus:border-[#eb3b3b] focus:ring-2 focus:ring-[#eb3b3b]/15 transition-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPassword((prev) => !prev)}
+                      aria-label={showResetPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={resetBusy}
+                  className="w-full py-3 rounded-xl bg-[#eb3b3b] hover:bg-[#dc2626] text-white text-sm font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {resetBusy ? "Resetting password..." : "Reset password"}
+                </button>
+
+                <div className="pt-1 text-center">
                   <button
                     type="button"
                     disabled={resetBusy}
@@ -411,33 +518,25 @@ function ShopLoginContent() {
                       setResetStep("request");
                       setResetError("");
                     }}
-                    className="text-slate-500 hover:text-slate-800 flex items-center gap-1"
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                   >
-                    <ArrowLeft className="w-3 h-3" />
+                    <ArrowLeft className="w-4 h-4" />
                     <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={resetBusy}
-                    onClick={sendResetOtp}
-                    className="text-[#ff2e63] hover:underline disabled:opacity-50"
-                  >
-                    Resend OTP
                   </button>
                 </div>
               </form>
             ) : (
-              <div className="space-y-3 text-center">
+              <div className="space-y-4 text-center pt-1">
                 <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-                <p className="text-xs font-bold text-slate-700">
-                  Password updated! You can now log in with your new password.
+                <p className="text-sm font-semibold text-slate-700">
+                  Password updated! You can now sign in with your new password.
                 </p>
                 <button
                   type="button"
                   onClick={() => setShowForgotModal(false)}
-                  className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black"
+                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer"
                 >
-                  Back to Login
+                  Back to sign in
                 </button>
               </div>
             )}

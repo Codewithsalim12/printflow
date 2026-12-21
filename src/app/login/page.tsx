@@ -43,6 +43,15 @@ function ShopLoginContent() {
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
+    if (showForgotModal && resetStep === "verify") {
+      const timer = setTimeout(() => {
+        otpInputRefs.current[0]?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [showForgotModal, resetStep]);
+
+  useEffect(() => {
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -154,6 +163,20 @@ function ShopLoginContent() {
         setResetError(data.error || "Invalid or expired OTP.");
         return;
       }
+
+      if (data.autoLoggedIn && data.shop) {
+        setShowForgotModal(false);
+        if (data.shop.status === "PENDING_PAYMENT") {
+          router.push(
+            `/setup-payment/${encodeURIComponent(data.shop.id)}?plan=${data.shop.plan || "BASIC"}`
+          );
+        } else {
+          router.push("/dashboard");
+        }
+        router.refresh();
+        return;
+      }
+
       setResetStep("done");
     } catch {
       setResetError("Network error. Please retry.");
@@ -282,6 +305,8 @@ function ShopLoginContent() {
                   onClick={() => {
                     setResetIdentifier(identifier);
                     setResetStep("request");
+                    setResetOtp("");
+                    setResetNewPass("");
                     setResetError("");
                     setResetDevHint("");
                     setShowForgotModal(true);

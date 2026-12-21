@@ -5,6 +5,7 @@ import {
   notifyPasswordResetOtp,
 } from "@/lib/notifications";
 import {
+  attachSessionCookie,
   checkLoginRateLimit,
   recordLoginFailure,
   clearLoginFailures,
@@ -58,8 +59,33 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: resetRes.error || "Reset failed." }, { status: 400 });
       }
       clearLoginFailures(rateKey);
+      const auth = await JobStore.authenticateShopkeeper(identifier, String(newPassword));
+      if (auth) {
+        const response = NextResponse.json({
+          success: true,
+          autoLoggedIn: true,
+          shop: {
+            id: auth.shop.id,
+            slug: auth.shop.slug,
+            status: auth.shop.status,
+            plan: auth.shop.plan,
+          },
+          message: "Password reset successfully! Signing you in...",
+        });
+        attachSessionCookie(response, {
+          userId: auth.user.id,
+          shopId: auth.shop.id,
+          shopSlug: auth.shop.slug,
+          email: auth.user.email,
+          name: auth.user.name,
+          role: auth.user.role,
+        });
+        return response;
+      }
+
       return NextResponse.json({
         success: true,
+        autoLoggedIn: false,
         message: "Password reset successfully! You can now log in.",
       });
     }

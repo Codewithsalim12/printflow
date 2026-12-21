@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import CounterQrPoster from "@/components/CounterQrPoster";
 import {
   Printer,
   IndianRupee,
@@ -2089,93 +2090,34 @@ export default function ShopkeeperDashboard() {
 
         {/* ==================== TAB 7: QR & DOWNLOADS ==================== */}
         {activeTab === "qr" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Printable QR Standee Card */}
-            <div className="bg-white border-4 border-[#111114] rounded-3xl p-6 text-center shadow-xl space-y-4 print:shadow-none">
-              <div className="font-black text-xl text-[#111114]">{shopName}</div>
-              <div className="text-xs font-bold text-[#ff2e63] uppercase tracking-widest">
-                Scan QR to Print Instantly
-              </div>
-
-              <div className="bg-white p-3 rounded-2xl border-2 border-[#ece3d2] inline-block">
-                {qrError ? (
-                  <div className="w-52 h-52 flex flex-col items-center justify-center gap-2 text-xs text-red-600 font-bold">
-                    <AlertCircle className="w-6 h-6" />
-                    <span>Failed to load QR</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQrError(false);
-                        setQrLoading(true);
-                        setQrRetryKey((k) => k + 1);
-                      }}
-                      className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px]"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : (
-                  <div className="relative w-52 h-52 mx-auto flex items-center justify-center">
-                    {qrLoading && <RefreshCw className="w-6 h-6 text-[#ff2e63] animate-spin absolute" />}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      key={`${shopSlug}_${qrRetryKey}`}
-                      src={`/api/qr/${encodeURIComponent(shopSlug)}?v=${qrRetryKey}`}
-                      alt="Counter Print QR"
-                      onLoad={() => setQrLoading(false)}
-                      onError={() => {
-                        setQrLoading(false);
-                        setQrError(true);
-                      }}
-                      className="w-52 h-52 object-contain"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="text-[11px] font-mono text-slate-600 break-all bg-[#fff9ec] px-3 py-2 rounded-xl border border-[#ece3d2]">
-                {portalUrl}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 print:hidden">
-                <button
-                  type="button"
-                  onClick={() =>
-                    copyText(portalUrl, () => {
-                      setCopiedLink(true);
-                      setTimeout(() => setCopiedLink(false), 1800);
-                    })
-                  }
-                  className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-black flex items-center justify-center gap-1.5"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedLink ? "Link Copied ✓" : "Copy Print Link"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="py-2.5 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white text-xs font-black flex items-center justify-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Print Counter Poster</span>
-                </button>
-                <a
-                  href={`/api/qr/${shopSlug}?format=png&download=1`}
-                  download={`PrintFlow-QR-${shopSlug}.png`}
-                  className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black flex items-center justify-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download PNG</span>
-                </a>
-                <a
-                  href={`/api/qr/${shopSlug}?format=svg&download=1`}
-                  download={`PrintFlow-QR-${shopSlug}.svg`}
-                  className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black flex items-center justify-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download SVG</span>
-                </a>
-              </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {/* Printable A4 Counter QR Poster */}
+            <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-xl border border-[#ece3d2] print:border-0 print:shadow-none">
+              <CounterQrPoster
+                shopName={shopName}
+                shopSlug={shopSlug}
+                portalUrl={portalUrl}
+                qrRetryKey={qrRetryKey}
+                qrLoading={qrLoading}
+                qrError={qrError}
+                onQrLoad={() => setQrLoading(false)}
+                onQrError={() => {
+                  setQrLoading(false);
+                  setQrError(true);
+                }}
+                onQrRetry={() => {
+                  setQrError(false);
+                  setQrLoading(true);
+                  setQrRetryKey((k) => k + 1);
+                }}
+                onCopyLink={() =>
+                  copyText(portalUrl, () => {
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 1800);
+                  })
+                }
+                copiedLink={copiedLink}
+              />
             </div>
 
             {/* Windows Agent Download Card */}

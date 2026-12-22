@@ -4,6 +4,16 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: "security",
   },
+  outputFileTracingIncludes: {
+    "/api/agent/download": [
+      "./agent/printflow-agent.mjs",
+      "./agent/start-agent.bat",
+      "./agent/install-autostart.bat",
+      "./agent/uninstall-autostart.bat",
+      "./agent/run-silent.vbs",
+      "./agent/bin/SumatraPDF-settings.txt",
+    ],
+  },
   async headers() {
     return [
       {

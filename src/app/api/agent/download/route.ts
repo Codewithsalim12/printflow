@@ -1,129 +1,127 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
-import os from "os";
 import path from "path";
-import { execSync } from "child_process";
 import { getSessionFromRequest } from "@/lib/auth";
 import { JobStore } from "@/lib/store";
+import { createZipBuffer, ZipEntryInput } from "@/lib/zip";
+
+const DEFAULT_AGENT_EXE_URL =
+  "https://github.com/Codewithsalim12/printflow/releases/download/agent-v2/PrintFlow-Agent.exe";
+const DEFAULT_SUMATRA_EXE_URL =
+  "https://github.com/Codewithsalim12/printflow/releases/download/agent-v2/SumatraPDF.exe";
+
+const AGENT_SCRIPT_FILES = [
+  "printflow-agent.mjs",
+  "start-agent.bat",
+  "install-autostart.bat",
+  "uninstall-autostart.bat",
+  "run-silent.vbs",
+];
+
+function collectSmallAgentEntries(agentSrcDir: string): ZipEntryInput[] {
+  const entries: ZipEntryInput[] = [];
+  for (const item of AGENT_SCRIPT_FILES) {
+    const filePath = path.join(/*turbopackIgnore: true*/ agentSrcDir, item);
+    if (fs.existsSync(filePath)) {
+      entries.push({
+        name: item,
+        data: fs.readFileSync(/*turbopackIgnore: true*/ filePath),
+      });
+    }
+  }
+  const sumatraSettings = path.join(
+    /*turbopackIgnore: true*/ agentSrcDir,
+    "bin",
+    "SumatraPDF-settings.txt"
+  );
+  if (fs.existsSync(sumatraSettings)) {
+    entries.push({
+      name: "bin/SumatraPDF-settings.txt",
+      data: fs.readFileSync(/*turbopackIgnore: true*/ sumatraSettings),
+    });
+  }
+  return entries;
+}
 
 export async function GET(request: NextRequest) {
-  let stagingDir: string | null = null;
-  let tempZipPath: string | null = null;
-
   try {
     const session = getSessionFromRequest(request);
-
     let shop = null;
     if (session?.shopId) {
       shop = await JobStore.getShopById(session.shopId);
     }
 
-    const includeExe = request.nextUrl.searchParams.get("mode") !== "lite";
-    const downloadsDir = path.resolve(process.cwd(), "public/downloads");
-    const defaultZipPath = path.resolve(downloadsDir, "printflow-agent.zip");
+    const agentSrcDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "agent");
+    const entries = collectSmallAgentEntries(agentSrcDir);
 
-    // Personalized bundle when a shopkeeper is logged in
+    if (entries.length === 0) {
+      return NextResponse.json(
+        { error: "Agent script package is not available on this server." },
+        { status: 404 }
+      );
+    }
+
+    const apiUrl =
+      process.env.NEXT_PUBLIC_APP_URL ||
+      request.nextUrl.origin ||
+      "http://localhost:3000";
+
+    const agentExeUrl = (process.env.AGENT_EXE_URL || DEFAULT_AGENT_EXE_URL).trim();
+    const sumatraExeUrl = (process.env.SUMATRA_EXE_URL || DEFAULT_SUMATRA_EXE_URL).trim();
+
     if (shop) {
-      const agentSrcDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "agent");
-      const uniqueSuffix = `${shop.slug}_${Date.now()}`;
-      stagingDir = path.join(/*turbopackIgnore: true*/ os.tmpdir(), `printflow_agent_${uniqueSuffix}`);
-      tempZipPath = path.join(/*turbopackIgnore: true*/ os.tmpdir(), `printflow_agent_${uniqueSuffix}.zip`);
-
-      fs.mkdirSync(stagingDir, { recursive: true });
-      const items = [
-        "printflow-agent.mjs",
-        "start-agent.bat",
-        "install-autostart.bat",
-        "uninstall-autostart.bat",
-        "run-silent.vbs",
-        ...(includeExe ? ["PrintFlow-Agent.exe"] : []),
-      ];
-
-      for (const item of items) {
-        const src = path.join(/*turbopackIgnore: true*/ agentSrcDir, item);
-        if (fs.existsSync(src)) {
-          fs.copyFileSync(src, path.join(/*turbopackIgnore: true*/ stagingDir, item));
-        }
-      }
-
-      const binSrc = path.join(/*turbopackIgnore: true*/ agentSrcDir, "bin");
-      if (fs.existsSync(binSrc)) {
-        fs.cpSync(binSrc, path.join(/*turbopackIgnore: true*/ stagingDir, "bin"), { recursive: true });
-      }
-
-      const apiUrl =
-        process.env.NEXT_PUBLIC_APP_URL ||
-        request.nextUrl.origin ||
-        "http://localhost:3000";
-
       const personalizedConfig = {
         apiUrl,
         agentToken: shop.apiToken,
         shopId: shop.id,
         shopName: shop.name,
+        agentExeUrl,
+        sumatraExeUrl,
       };
-      fs.writeFileSync(
-        path.join(/*turbopackIgnore: true*/ stagingDir, "config.json"),
-        JSON.stringify(personalizedConfig, null, 2),
-        "utf-8"
-      );
+      entries.push({
+        name: "config.json",
+        data: Buffer.from(JSON.stringify(personalizedConfig, null, 2), "utf-8"),
+      });
 
-      execSync(
-        `powershell -NoProfile -Command "Compress-Archive -Path '${stagingDir}\\*' -DestinationPath '${tempZipPath}' -Force"`,
-        { stdio: "ignore" }
-      );
-
-      const fileBuffer = fs.readFileSync(/*turbopackIgnore: true*/ tempZipPath);
+      const zipBuffer = createZipBuffer(entries);
       const safeSlug = shop.slug.replace(/[^a-z0-9-]/gi, "-");
 
-      return new NextResponse(new Uint8Array(fileBuffer), {
+      return new NextResponse(new Uint8Array(zipBuffer), {
         status: 200,
         headers: {
           "Content-Type": "application/zip",
-          "Content-Disposition": `attachment; filename="PrintFlow-Agent-${safeSlug}.zip"`,
-          "Content-Length": fileBuffer.length.toString(),
+          "Content-Disposition": `attachment; filename="ScanAurPrint-Agent-${safeSlug}.zip"`,
+          "Content-Length": zipBuffer.length.toString(),
           "Cache-Control": "no-store",
         },
       });
     }
 
-    // Fallback default zip if unauthenticated
-    if (!fs.existsSync(defaultZipPath)) {
-      if (!fs.existsSync(downloadsDir)) {
-        fs.mkdirSync(downloadsDir, { recursive: true });
-      }
-      execSync(
-        'powershell -NoProfile -Command "Compress-Archive -Path \'agent\\printflow-agent.mjs\',\'agent\\PrintFlow-Agent.exe\',\'agent\\start-agent.bat\',\'agent\\install-autostart.bat\',\'agent\\uninstall-autostart.bat\',\'agent\\run-silent.vbs\',\'agent\\config.json\',\'agent\\bin\' -DestinationPath \'public\\downloads\\printflow-agent.zip\' -Force"',
-        { stdio: "ignore" }
-      );
-    }
+    const defaultConfig = {
+      apiUrl,
+      agentToken: "",
+      shopId: "",
+      shopName: "",
+      agentExeUrl,
+      sumatraExeUrl,
+    };
+    entries.push({
+      name: "config.json",
+      data: Buffer.from(JSON.stringify(defaultConfig, null, 2), "utf-8"),
+    });
 
-    if (!fs.existsSync(defaultZipPath)) {
-      return NextResponse.json({ error: "Agent package not ready" }, { status: 404 });
-    }
-
-    const fileBuffer = fs.readFileSync(defaultZipPath);
-    return new NextResponse(new Uint8Array(fileBuffer), {
+    const zipBuffer = createZipBuffer(entries);
+    return new NextResponse(new Uint8Array(zipBuffer), {
       status: 200,
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition": 'attachment; filename="PrintFlow-Agent-v2.zip"',
-        "Content-Length": fileBuffer.length.toString(),
+        "Content-Disposition": 'attachment; filename="ScanAurPrint-Agent-v2.zip"',
+        "Content-Length": zipBuffer.length.toString(),
+        "Cache-Control": "no-store",
       },
     });
   } catch (error) {
     console.error("Agent download error:", error);
     return NextResponse.json({ error: "Download failed" }, { status: 500 });
-  } finally {
-    if (stagingDir) {
-      try {
-        fs.rmSync(/*turbopackIgnore: true*/ stagingDir, { recursive: true, force: true });
-      } catch {}
-    }
-    if (tempZipPath) {
-      try {
-        fs.rmSync(/*turbopackIgnore: true*/ tempZipPath, { force: true });
-      } catch {}
-    }
   }
 }

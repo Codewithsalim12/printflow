@@ -84,6 +84,7 @@ interface PrintJob {
   paymentMethod: string;
   paymentStatus: string;
   printStatus: string;
+  failureReason?: string;
   customerPhone?: string;
   createdAt: string;
 }
@@ -1447,6 +1448,14 @@ export default function ShopkeeperDashboard() {
                           >
                             {job.printStatus}
                           </span>
+                          {job.printStatus === "FAILED" && job.failureReason && (
+                            <div
+                              title={job.failureReason}
+                              className="mt-1 text-[10px] text-red-600 font-medium max-w-[220px] line-clamp-2 break-words leading-tight"
+                            >
+                              {job.failureReason}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1.5">
                           {(job.printStatus === "AWAITING_PAYMENT" || job.printStatus === "FAILED") && (
@@ -2127,26 +2136,45 @@ export default function ShopkeeperDashboard() {
                   <Printer className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-black">PrintFlow Windows Agent</h3>
+                  <h3 className="text-lg font-black">ScanAurPrint Windows Agent</h3>
                   <p className="text-xs text-slate-400">
-                    Standalone .exe bundled • Zero Node.js needed
+                    One-click Windows setup • Zero Node.js needed
                   </p>
                 </div>
               </div>
 
               <ol className="list-decimal pl-5 space-y-2 text-xs text-slate-300">
-                <li>Download your pre-configured <strong>.zip</strong> below (contains <code>PrintFlow-Agent.exe</code> and your shop&apos;s <code>config.json</code>).</li>
-                <li>Extract the zip into a permanent folder (e.g. <code>C:\PrintFlow-Agent</code>).</li>
-                <li>Double-click <strong>install-autostart.bat</strong> once — it starts silently in the background and auto-runs on every PC restart.</li>
+                <li>Download your pre-configured <strong>.zip</strong> below (contains your shop&apos;s <code>config.json</code> and installer scripts).</li>
+                <li>Right-click the downloaded <strong>.zip</strong> → <strong>Extract All...</strong> into a permanent folder (e.g. <code>C:\ScanAurPrint-Agent</code>).</li>
+                <li>Open that folder and double-click <strong>install-autostart.bat</strong> once — it downloads the printer engine, starts silently, and auto-runs on every PC restart.</li>
               </ol>
+
+              {/* Clear visual guide for Windows Security / SmartScreen popups */}
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/30 space-y-2 text-[11px] text-amber-100">
+                <div className="font-black text-[#ffd22e] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>First-Time Windows Security Popup Guide</span>
+                </div>
+                <ul className="space-y-1.5 text-slate-200 list-disc pl-4">
+                  <li>
+                    <strong>&ldquo;Open File - Security Warning&rdquo; (Unknown Publisher):</strong> Uncheck <em>Always ask before opening this file</em> and click <strong>Run</strong>.
+                  </li>
+                  <li>
+                    <strong>&ldquo;Windows protected your PC&rdquo; (Blue SmartScreen):</strong> Click <strong>More info</strong> (top-left link) → then click <strong>Run anyway</strong>.
+                  </li>
+                </ul>
+                <p className="text-[10px] text-amber-200/80">
+                  Only appears once during setup — after that, it starts silently every morning with zero popups.
+                </p>
+              </div>
 
               <a
                 href={`/api/agent/download?shopId=${encodeURIComponent(shopId)}`}
-                download={`PrintFlow-Agent-${shopSlug}.zip`}
+                download={`ScanAurPrint-Agent-${shopSlug}.zip`}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-xs shadow-lg flex items-center justify-center gap-2"
               >
                 <Download className="w-4 h-4" />
-                <span>Download PrintFlow-Agent-{shopSlug}.zip</span>
+                <span>Download ScanAurPrint-Agent-{shopSlug}.zip</span>
               </a>
 
               <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-2 text-xs">

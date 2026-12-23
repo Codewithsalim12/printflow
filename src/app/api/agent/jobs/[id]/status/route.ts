@@ -23,7 +23,7 @@ export async function POST(
 
     const { id } = await params;
     const body = await request.json();
-    const { status } = body;
+    const { status, failureReason } = body;
 
     const validStatuses = ["QUEUED", "PRINTING", "PRINTED", "FAILED"];
     if (!status || !validStatuses.includes(status)) {
@@ -46,7 +46,11 @@ export async function POST(
       );
     }
 
-    const updatedJob = await JobStore.updateJobStatus(id, status);
+    const cleanFailureReason =
+      status === "FAILED" && typeof failureReason === "string"
+        ? failureReason.trim().slice(0, 300)
+        : null;
+    const updatedJob = await JobStore.updateJobStatus(id, status, undefined, cleanFailureReason);
 
     // If successfully printed, automatically purge temporary file for customer privacy & data security
     if (status === "PRINTED" && job.fileKey) {

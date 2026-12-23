@@ -1107,12 +1107,22 @@ export class JobStore {
   static async updateJobStatus(
     id: string,
     printStatus: string,
-    paymentStatus?: string
+    paymentStatus?: string,
+    failureReason?: string | null
   ): Promise<InMemoryJob | null> {
+    const cleanReason =
+      typeof failureReason === "string" && failureReason.trim()
+        ? failureReason.trim().slice(0, 300)
+        : undefined;
     const job = memoryJobs.get(id);
     if (job) {
       job.printStatus = printStatus;
       if (paymentStatus) job.paymentStatus = paymentStatus;
+      if (printStatus === "FAILED" && cleanReason) {
+        job.failureReason = cleanReason;
+      } else if (printStatus === "QUEUED" || printStatus === "PRINTED") {
+        delete job.failureReason;
+      }
       if (printStatus === "PRINTED" || printStatus === "CANCELLED") {
         job.fileDeletedAt = new Date().toISOString();
         delete job.pdfPassword;
@@ -1127,6 +1137,11 @@ export class JobStore {
           data: {
             printStatus,
             ...(paymentStatus ? { paymentStatus } : {}),
+            ...(printStatus === "FAILED" && cleanReason
+              ? { failureReason: cleanReason }
+              : printStatus === "QUEUED" || printStatus === "PRINTED"
+              ? { failureReason: null }
+              : {}),
             ...(printStatus === "PRINTED"
               ? { pdfPassword: null, printedAt: new Date(), fileDeletedAt: new Date() }
               : printStatus === "CANCELLED"

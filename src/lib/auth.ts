@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 export const SESSION_COOKIE_NAME = "printflow_session";
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 2; // 2 days
 
 function getAuthSecret(): string {
   const secret = process.env.NEXTAUTH_SECRET?.trim();

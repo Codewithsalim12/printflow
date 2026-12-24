@@ -512,13 +512,13 @@ export default function ResumeMakerModal({
             <div className="text-[11px] font-black text-[#111114] mb-1.5">
               Choose Template (6 Styles)
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-1.5">
               {RESUME_TEMPLATES.map((tpl) => (
                 <button
                   key={tpl.id}
                   type="button"
                   onClick={() => setTemplateId(tpl.id)}
-                  className={`p-2 rounded-xl border-2 text-left transition ${
+                  className={`p-2.5 rounded-xl border-2 text-left transition ${
                     templateId === tpl.id
                       ? "border-[#ff2e63] bg-[#fff2f5]"
                       : "border-[#ece3d2] bg-white"
@@ -529,11 +529,11 @@ export default function ResumeMakerModal({
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: tpl.accentHex }}
                     />
-                    <span className="text-[11px] font-black text-[#111114] truncate">
+                    <span className="text-xs font-black text-[#111114]">
                       {tpl.name}
                     </span>
                   </div>
-                  <div className="text-[9px] text-slate-500 mt-0.5 truncate">{tpl.tagline}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{tpl.tagline}</div>
                 </button>
               ))}
             </div>

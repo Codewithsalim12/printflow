@@ -897,6 +897,7 @@ export default function ShopkeeperDashboard() {
         <button
           type="button"
           onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-label={mobileMenuOpen ? "Close dashboard menu" : "Open dashboard menu"}
           className="p-2 rounded-xl bg-white/10 hover:bg-white/15"
         >
           {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -971,9 +972,9 @@ export default function ShopkeeperDashboard() {
       </aside>
 
       {/* MAIN WORKSPACE */}
-      <main className="flex-1 p-4 sm:p-7 max-w-7xl mx-auto w-full space-y-6">
+      <main className="flex-1 min-w-0 overflow-x-hidden p-4 sm:p-7 max-w-7xl mx-auto w-full space-y-6">
         {/* Clean Single-Row Top Bar (Breadcrumb + Agent Status + Shop Open + Help) */}
-        <header className="bg-white border border-[#ece3d2] rounded-2xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <header className="bg-white border border-[#ece3d2] rounded-2xl px-3 sm:px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2 sm:gap-3 print:hidden">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
             <button
               type="button"
@@ -986,12 +987,12 @@ export default function ShopkeeperDashboard() {
             <span className="font-black text-[#111114]">{TAB_LABELS[activeTab]}</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {/* Real-Time Agent Heartbeat Pill */}
             <button
               type="button"
               onClick={() => selectTab("qr")}
-              className={`px-3 py-1.5 rounded-full border text-[11px] font-black inline-flex items-center gap-1.5 transition ${
+              className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full border text-[11px] font-black inline-flex items-center gap-1.5 transition ${
                 agentConnected
                   ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                   : agentLastSeenAt
@@ -1100,22 +1101,24 @@ export default function ShopkeeperDashboard() {
                 </div>
                 <div className="text-xs">
                   <div className="font-black text-[#111114]">{shopName}</div>
-                  <div className="flex items-center gap-2 text-[11px] text-slate-600 mt-0.5">
-                    <span className="font-mono font-bold text-[#ff2e63]">{shopId}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copyText(shopId, () => {
-                          setCopiedShopId(true);
-                          setTimeout(() => setCopiedShopId(false), 1800);
-                        })
-                      }
-                      className="text-slate-500 hover:text-black"
-                      title="Copy Shop ID"
-                    >
-                      {copiedShopId ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                    </button>
-                    <span>• Counter: <strong className="font-mono">{counterCode}</strong></span>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600 mt-0.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="font-mono font-bold text-[#ff2e63]">{shopId}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(shopId, () => {
+                            setCopiedShopId(true);
+                            setTimeout(() => setCopiedShopId(false), 1800);
+                          })
+                        }
+                        className="text-slate-500 hover:text-black"
+                        title="Copy Shop ID"
+                      >
+                        {copiedShopId ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      </button>
+                    </span>
+                    <span className="whitespace-nowrap">• Counter: <strong className="font-mono">{counterCode}</strong></span>
                   </div>
                 </div>
               </div>
@@ -1206,23 +1209,24 @@ export default function ShopkeeperDashboard() {
                 <div className="text-xs font-black uppercase text-slate-500">
                   Ink &amp; Paper Status (Live on Customer Portal)
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                   {[
-                    { id: "READY", label: "✅ All Good" },
-                    { id: "LOW_INK", label: "🟡 Low Ink" },
-                    { id: "PAPER_OUT", label: "🔴 Paper Out" },
+                    { id: "READY", icon: "✅", label: "All Good" },
+                    { id: "LOW_INK", icon: "🟡", label: "Low Ink" },
+                    { id: "PAPER_OUT", icon: "🔴", label: "Paper Out" },
                   ].map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => handleQuickInkChange(opt.id)}
-                      className={`py-2.5 px-2 rounded-xl border-2 text-[11px] font-black transition ${
+                      className={`py-2 px-1.5 rounded-xl border-2 text-[11px] font-black transition flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
                         inkStatus === opt.id
                           ? "border-[#ff2e63] bg-[#fff2f5] text-[#111114]"
                           : "border-[#ece3d2] bg-[#fffdf8] text-slate-600"
                       }`}
                     >
-                      {opt.label}
+                      <span>{opt.icon}</span>
+                      <span>{opt.label}</span>
                     </button>
                   ))}
                 </div>
@@ -1244,7 +1248,7 @@ export default function ShopkeeperDashboard() {
                     placeholder="e.g. Only B&W prints available today"
                     value={noticeMessage}
                     onChange={(e) => setNoticeMessage(e.target.value)}
-                    className="flex-1 bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-[#ff2e63]"
+                    className="flex-1 min-w-0 bg-[#fffdf8] border border-[#d1d5db] rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-[#ff2e63]"
                   />
                   <button
                     type="button"
@@ -1558,8 +1562,8 @@ export default function ShopkeeperDashboard() {
               </div>
             </div>
 
-            <div className="border border-[#ece3d2] rounded-2xl overflow-hidden">
-              <table className="w-full text-left text-xs">
+            <div className="border border-[#ece3d2] rounded-2xl overflow-x-auto">
+              <table className="w-full min-w-[540px] text-left text-xs">
                 <thead className="bg-slate-50 border-b border-[#ece3d2] text-slate-500 font-black">
                   <tr>
                     <th className="py-3 px-4">Token</th>
@@ -2099,7 +2103,7 @@ export default function ShopkeeperDashboard() {
 
         {/* ==================== TAB 7: QR & DOWNLOADS ==================== */}
         {activeTab === "qr" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
             {/* Printable A4 Counter QR Poster */}
             <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-xl border border-[#ece3d2] print:border-0 print:shadow-none">
               <CounterQrPoster
@@ -2355,6 +2359,8 @@ export default function ShopkeeperDashboard() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
+                  name="delete-account-confirm"
+                  autoComplete="off"
                   placeholder='Type "DELETE" in capital letters'
                   value={delConfirmText}
                   onChange={(e) => setDelConfirmText(e.target.value)}

@@ -302,18 +302,18 @@ export default function HomePage() {
 
       {/* 2. STICKY FROSTED NAVBAR */}
       <header className="sticky top-[37px] z-40 bg-[#fffdf8]/90 backdrop-blur-md border-b border-[#ece3d2] shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
           {/* Brand */}
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shadow-md shadow-[#ff2e63]/30">
-              <Printer className="w-5 h-5" />
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-[#ff2e63] to-[#ff6b35] flex items-center justify-center text-white shadow-md shadow-[#ff2e63]/30 shrink-0">
+              <Printer className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-black text-xl tracking-tight text-[#111114]">
+                <span className="font-black text-lg sm:text-xl tracking-tight text-[#111114] truncate">
                   PrintFlow
                 </span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#ff2e63]/10 text-[#ff2e63]">
+                <span className="hidden min-[380px]:inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#ff2e63]/10 text-[#ff2e63] shrink-0">
                   QR Se Print
                 </span>
               </div>
@@ -346,24 +346,26 @@ export default function HomePage() {
           </nav>
 
           {/* Action CTAs */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Link
               href="/login"
-              className="text-xs font-bold px-3 py-2 rounded-xl bg-white text-[#111114] border border-[#111114] hover:bg-[#111114] hover:text-white transition shadow-sm"
+              className="text-[11px] sm:text-xs font-bold px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-white text-[#111114] border border-[#111114] hover:bg-[#111114] hover:text-white transition shadow-sm whitespace-nowrap shrink-0"
             >
-              Shop Login
+              <span className="sm:hidden">Login</span>
+              <span className="hidden sm:inline">Shop Login</span>
             </Link>
             <Link
               href="/signup"
-              className="text-xs font-black px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff6b35] text-white shadow-md shadow-[#ff2e63]/30 hover:opacity-95 transition flex items-center gap-1.5"
+              className="text-[11px] sm:text-xs font-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-[#ff2e63] to-[#ff6b35] text-white shadow-md shadow-[#ff2e63]/30 hover:opacity-95 transition flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              <span>🚀 Register Shop</span>
+              <span className="sm:hidden">Register</span>
+              <span className="hidden sm:inline">🚀 Register Shop</span>
             </Link>
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
-              className="lg:hidden p-2 rounded-xl border border-[#ece3d2] bg-white text-[#111114] hover:bg-slate-50"
+              className="lg:hidden p-1.5 sm:p-2 rounded-xl border border-[#ece3d2] bg-white text-[#111114] hover:bg-slate-50 shrink-0"
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -802,8 +804,8 @@ export default function HomePage() {
             WhatsApp aur Pendrive Ka Jamana Gaya
           </h2>
 
-          <div className="mt-8 bg-white border border-[#ece3d2] rounded-2xl overflow-hidden shadow-lg">
-            <table className="w-full text-left text-xs sm:text-sm">
+          <div className="mt-8 bg-white border border-[#ece3d2] rounded-2xl overflow-x-auto shadow-lg">
+            <table className="w-full min-w-[440px] text-left text-xs sm:text-sm">
               <thead className="bg-[#111114] text-white text-xs uppercase tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4 sm:px-6">Features</th>

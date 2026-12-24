@@ -526,14 +526,14 @@ export default function CounterQrPoster({
   return (
     <div className="space-y-4">
       {/* Live A4 Counter Poster Preview */}
-      <div className="bg-[#111114] p-2.5 sm:p-3 rounded-2xl shadow-xl overflow-hidden max-w-md mx-auto">
-        <div className="bg-[#fffdf8] rounded-t-2xl px-3 pt-4 pb-4 text-center space-y-3">
+      <div className="bg-[#111114] p-2 sm:p-3 rounded-2xl shadow-xl overflow-hidden max-w-md mx-auto w-full">
+        <div className="bg-[#fffdf8] rounded-t-2xl px-2 min-[380px]:px-3 pt-3.5 pb-3.5 text-center space-y-2.5 sm:space-y-3">
           {/* Header Lockup */}
-          <div className="relative flex items-center justify-center pt-2">
-            <span className="text-[11px] font-black text-[#ff2e63] tracking-widest uppercase absolute -top-0.5 right-6 flex items-center gap-1">
+          <div className="relative flex items-center justify-center pt-1.5">
+            <span className="text-[11px] font-black text-[#ff2e63] tracking-widest uppercase absolute -top-0.5 right-4 sm:right-6 flex items-center gap-1">
               <Printer className="w-3.5 h-3.5" />
             </span>
-            <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-none drop-shadow-sm">
+            <h3 className="text-xl min-[360px]:text-2xl sm:text-3xl font-black tracking-tight leading-none drop-shadow-sm">
               <span className="text-[#111114]">ScanAur</span>
               <span className="text-[#ff2e63]">Print</span>
             </h3>
@@ -541,27 +541,29 @@ export default function CounterQrPoster({
 
           {/* Coral-Pink Ribbon */}
           <div
-            className="mx-auto max-w-[92%] bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-[11px] sm:text-xs tracking-wider py-1.5 px-3 flex items-center justify-center gap-2 shadow-sm"
+            className="mx-auto max-w-[96%] bg-gradient-to-r from-[#ff2e63] to-[#ff5722] text-white font-black text-[9px] min-[360px]:text-[10px] sm:text-xs tracking-wider py-1.5 px-2.5 flex items-center justify-center gap-1.5 sm:gap-2 shadow-sm whitespace-nowrap"
             style={{ clipPath: "polygon(3% 0%, 97% 0%, 100% 100%, 0% 100%)" }}
           >
             <span>SCAN</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-[#ffd22e]" />
+            <span className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-[#ffd22e] shrink-0" />
             <span>UPLOAD</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-[#ffd22e]" />
+            <span className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-[#ffd22e] shrink-0" />
             <span>PAY</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-[#ffd22e]" />
+            <span className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-[#ffd22e] shrink-0" />
             <span>PRINT</span>
           </div>
 
           {/* Center 3-Step Flow + QR Frame */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2 pt-1">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 min-[380px]:gap-1.5 sm:gap-2 pt-1">
             {/* Step 1: SCAN */}
-            <div className="bg-[#fff9ec] border-2 border-[#ece3d2] rounded-xl p-2 text-center space-y-1 shadow-xs">
-              <div className="w-8 h-8 rounded-full bg-[#ff2e63] text-white flex items-center justify-center mx-auto">
-                <Smartphone className="w-4 h-4" />
+            <div className="min-w-0 bg-[#fff9ec] border border-[#ece3d2] sm:border-2 rounded-xl p-1.5 sm:p-2 text-center space-y-1 shadow-xs">
+              <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#ff2e63] text-white flex items-center justify-center mx-auto">
+                <Smartphone className="w-3 h-3 sm:w-4 sm:h-4" />
               </div>
-              <div className="text-[11px] font-black text-[#ff2e63] leading-tight">1. SCAN</div>
-              <div className="text-[10px] font-semibold text-[#111114] leading-tight">
+              <div className="text-[9px] min-[360px]:text-[10px] sm:text-[11px] font-black text-[#ff2e63] leading-tight">
+                1. SCAN
+              </div>
+              <div className="text-[8px] min-[360px]:text-[9px] sm:text-[10px] font-semibold text-[#111114] leading-tight">
                 QR Code
                 <br />
                 Scan Karein
@@ -569,22 +571,22 @@ export default function CounterQrPoster({
             </div>
 
             {/* Center QR Box */}
-            <div className="relative flex flex-col items-center">
-              <div className="bg-white border-[3px] border-[#111114] rounded-2xl p-2 shadow-sm">
+            <div className="relative flex flex-col items-center shrink-0">
+              <div className="bg-white border-2 sm:border-[3px] border-[#111114] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 shadow-sm">
                 {qrError ? (
-                  <div className="w-32 h-32 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1.5 text-[11px] text-red-600 font-bold">
-                    <AlertCircle className="w-5 h-5" />
+                  <div className="w-20 h-20 min-[360px]:w-24 min-[360px]:h-24 min-[400px]:w-28 min-[400px]:h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 text-[10px] text-red-600 font-bold">
+                    <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5" />
                     <span>Failed to load QR</span>
                     <button
                       type="button"
                       onClick={onQrRetry}
-                      className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px]"
+                      className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[10px]"
                     >
                       Retry
                     </button>
                   </div>
                 ) : (
-                  <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
+                  <div className="relative w-20 h-20 min-[360px]:w-24 min-[360px]:h-24 min-[400px]:w-28 min-[400px]:h-28 sm:w-36 sm:h-36 flex items-center justify-center">
                     {qrLoading && (
                       <RefreshCw className="w-5 h-5 text-[#ff2e63] animate-spin absolute" />
                     )}
@@ -601,16 +603,18 @@ export default function CounterQrPoster({
                 )}
               </div>
               {/* Downward pointer triangle */}
-              <div className="w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[10px] border-t-[#111114]" />
+              <div className="w-0 h-0 border-l-[7px] border-l-transparent border-r-[7px] border-r-transparent border-t-[9px] border-t-[#111114]" />
             </div>
 
             {/* Step 3: PRINT */}
-            <div className="bg-[#fff9ec] border-2 border-[#ece3d2] rounded-xl p-2 text-center space-y-1 shadow-xs">
-              <div className="w-8 h-8 rounded-full bg-[#ff2e63] text-white flex items-center justify-center mx-auto">
-                <Printer className="w-4 h-4" />
+            <div className="min-w-0 bg-[#fff9ec] border border-[#ece3d2] sm:border-2 rounded-xl p-1.5 sm:p-2 text-center space-y-1 shadow-xs">
+              <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#ff2e63] text-white flex items-center justify-center mx-auto">
+                <Printer className="w-3 h-3 sm:w-4 sm:h-4" />
               </div>
-              <div className="text-[11px] font-black text-[#ff2e63] leading-tight">3. PRINT</div>
-              <div className="text-[10px] font-semibold text-[#111114] leading-tight">
+              <div className="text-[9px] min-[360px]:text-[10px] sm:text-[11px] font-black text-[#ff2e63] leading-tight">
+                3. PRINT
+              </div>
+              <div className="text-[8px] min-[360px]:text-[9px] sm:text-[10px] font-semibold text-[#111114] leading-tight">
                 Automatic
                 <br />
                 Print Hoga

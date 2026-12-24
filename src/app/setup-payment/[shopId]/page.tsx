@@ -26,6 +26,7 @@ interface ShopContext {
   phone: string;
   status: string;
   plan?: string;
+  subscriptionExpiresAt?: string;
   counterCode: string;
 }
 
@@ -289,18 +290,68 @@ function SetupPaymentContent({
           </div>
         ) : (
           <div className="bg-white border-2 border-[#ece3d2] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
-            <div className="text-center space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fff2f5] text-[#ff2e63] text-[11px] font-black">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>COMPLETE PLAN ACTIVATION</span>
-              </div>
-              <h1 className="text-2xl font-black text-[#111114]">
-                Activate {shop?.name}
-              </h1>
-              <p className="text-xs text-slate-500">
-                Select or change your plan, apply coupon code (e.g. PRINT50), and pay securely via Razorpay.
-              </p>
-            </div>
+            {(() => {
+              const isAlreadyActivePaid = Boolean(
+                shop?.status === "ACTIVE" &&
+                  shop?.plan &&
+                  shop.plan !== "FREE_TRIAL" &&
+                  (!shop.subscriptionExpiresAt ||
+                    new Date(shop.subscriptionExpiresAt).getTime() > Date.now())
+              );
+              const activePlanMeta = PLAN_CATALOG.find((p) => p.id === shop?.plan);
+              const expiryLabel =
+                shop?.plan === "LIFETIME"
+                  ? "Lifetime (Never Expires)"
+                  : shop?.subscriptionExpiresAt
+                  ? new Date(shop.subscriptionExpiresAt).toLocaleDateString("en-IN", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })
+                  : null;
+
+              return (
+                <>
+                  <div className="text-center space-y-1">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fff2f5] text-[#ff2e63] text-[11px] font-black">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {isAlreadyActivePaid ? "EXTEND OR UPGRADE PLAN" : "COMPLETE PLAN ACTIVATION"}
+                      </span>
+                    </div>
+                    <h1 className="text-2xl font-black text-[#111114]">
+                      {isAlreadyActivePaid ? `Manage Plan — ${shop?.name}` : `Activate ${shop?.name}`}
+                    </h1>
+                    <p className="text-xs text-slate-500">
+                      Select or change your plan, apply coupon code (e.g. PRINT50), and pay securely via Razorpay.
+                    </p>
+                  </div>
+
+                  {isAlreadyActivePaid && (
+                    <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-black">
+                            Your {activePlanMeta?.name || shop?.plan} plan is already active
+                            {expiryLabel ? ` (${shop?.plan === "LIFETIME" ? expiryLabel : `until ${expiryLabel}`})` : ""}.
+                          </div>
+                          <div className="text-[11px] text-emerald-800/90 mt-0.5">
+                            No payment is required right now. Paying below will extend or upgrade your plan.
+                          </div>
+                        </div>
+                      </div>
+                      <Link
+                        href="/dashboard"
+                        className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[11px] shrink-0 text-center"
+                      >
+                        Go to Dashboard →
+                      </Link>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {error && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
